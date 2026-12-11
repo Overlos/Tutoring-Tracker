@@ -28,7 +28,7 @@ object BackupManager {
                 out.use { o -> dbFile.inputStream().use { it.copyTo(o) } }
                 true
             }
-        } catch (e: Exception) {
+        } catch (_: Exception) {
             false
         }
     }

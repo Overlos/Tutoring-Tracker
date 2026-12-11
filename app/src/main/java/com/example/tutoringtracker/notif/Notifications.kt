@@ -37,7 +37,7 @@ object NotificationHelper {
         val channel = NotificationChannel(
             CHANNEL_ID,
             context.getString(R.string.notif_channel),
-            NotificationManager.IMPORTANCE_HIGH
+            NotificationManager.IMPORTANCE_HIGH,
         )
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }

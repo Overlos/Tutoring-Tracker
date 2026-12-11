@@ -30,7 +30,7 @@ fun shareStatementPdf(context: Context, studentName: String, lines: List<String>
         // Break long lines so they never run off the page.
         val maxChars = if (index == 0) 48 else 80
         text.chunked(maxChars).forEach { chunk ->
-            if (y > pageHeight - margin) {
+            if ((y > pageHeight - margin)) {
                 doc.finishPage(page)
                 pageNumber++
                 page = doc.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageNumber).create())
@@ -44,7 +44,7 @@ fun shareStatementPdf(context: Context, studentName: String, lines: List<String>
 
     val dir = File(context.cacheDir, "statements").apply { mkdirs() }
     val safeName = studentName.replace(Regex("[^A-Za-z0-9]+"), "_").trim('_').ifEmpty { "statement" }
-    val file = File(dir, "statement_${safeName}.pdf")
+    val file = File(dir, "statement_$safeName.pdf")
     file.outputStream().use { doc.writeTo(it) }
     doc.close()
 

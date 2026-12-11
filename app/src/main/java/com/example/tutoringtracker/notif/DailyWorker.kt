@@ -10,7 +10,7 @@ class DailyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     override suspend fun doWork(): Result = try {
         Repository(applicationContext).generateLessons()
         Result.success()
-    } catch (e: Exception) {
+    } catch (_: Exception) {
         Result.retry()
     }
 }

@@ -554,8 +554,8 @@ fun LessonDialogHost(viewModel: MainViewModel) {
         activePackages = activePackages,
         packages = studentPkgs,
         onDismiss = { viewModel.openLessonId.value = null },
-        onSave = { status, rate, type, tariffId, paid ->
-            viewModel.closeLesson(activeLesson.id, status, rate, type, tariffId, paid)
+        onSave = { status, rate, type, tariffId, paid, payEntirePackage, receivedAmount ->
+            viewModel.closeLesson(activeLesson.id, status, rate, type, tariffId, paid, payEntirePackage, receivedAmount)
             viewModel.openLessonId.value = null
         },
         onDelete = {
@@ -580,7 +580,7 @@ fun LessonDialog(
     activePackages: List<StudentPackage> = emptyList(),
     packages: List<StudentPackage> = emptyList(),
     onDismiss: () -> Unit,
-    onSave: (LessonStatus, Double, RateType, Long?, Boolean) -> Unit,
+    onSave: (LessonStatus, Double, RateType, Long?, Boolean, Boolean, Double?) -> Unit,
     onDelete: () -> Unit,
     onSaveTariff: (Tariff, (Long) -> Unit) -> Unit = { _, _ -> },
     onAssignToPackage: (Long?) -> Unit = {}
@@ -598,6 +598,8 @@ fun LessonDialog(
     var customRateType by remember(lesson.id) { mutableStateOf(if (lesson.rateType == RateType.PACKAGE) RateType.PER_HOUR else lesson.rateType) }
     var isPaid by remember(lesson.id) { mutableStateOf(lesson.paid) }
     var showDeleteConfirm by remember(lesson.id) { mutableStateOf(false) }
+    var payEntirePackage by remember(lesson.id) { mutableStateOf(false) }
+    var receivedAmountText by remember(lesson.id) { mutableStateOf("") }
     var showNewTariffDialog by remember(lesson.id) { mutableStateOf(false) }
     var initialTariffAmount by remember(lesson.id) { mutableStateOf(0.0) }
     var initialTariffType by remember(lesson.id) { mutableStateOf(RateType.PER_HOUR) }
@@ -817,6 +819,22 @@ fun LessonDialog(
                             Checkbox(checked = isPaid, onCheckedChange = { isPaid = it })
                             Text(text = stringResource(R.string.paid))
                         }
+                        val isPackageTariff = rateType == RateType.PACKAGE || selectedTariff?.type == RateType.PACKAGE
+                        if (isPaid && isPackageTariff) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Checkbox(checked = payEntirePackage, onCheckedChange = { payEntirePackage = it })
+                                Text(text = stringResource(R.string.entire_package))
+                            }
+                        } else if (isPaid) {
+                            OutlinedTextField(
+                                value = receivedAmountText,
+                                onValueChange = { receivedAmountText = it },
+                                label = { Text(stringResource(R.string.received_amount)) },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
                     }
                 }
 
@@ -828,12 +846,15 @@ fun LessonDialog(
         },
         confirmButton = {
             TextButton(onClick = {
+                val received = receivedAmountText.replace(',', '.').toDoubleOrNull()
                 onSave(
                     mode,
                     rateAmount,
                     rateType,
                     if (useCustomRate) null else tariffId,
-                    isPaid && mode == LessonStatus.DONE
+                    isPaid && mode == LessonStatus.DONE,
+                    payEntirePackage,
+                    received
                 )
             }) { Text(text = stringResource(R.string.save)) }
         },

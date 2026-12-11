@@ -232,6 +232,21 @@ fun StudentDetailScreen(
                                 Text(text = stringResource(R.string.package_unpaid), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
                             }
 
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (!pkg.paid) {
+                                    OutlinedButton(onClick = { viewModel.markPackagePaid(pkg) }) {
+                                        Text(stringResource(R.string.mark_paid))
+                                    }
+                                }
+                                OutlinedButton(onClick = { viewModel.savePackage(pkg.copy(active = !pkg.active)) }) {
+                                    Text(if (pkg.active) stringResource(R.string.package_invalidate) else stringResource(R.string.package_reactivate))
+                                }
+                            }
+
                             // Only the lessons that really used this package's credit - never upcoming ones.
                             HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
                             if (usedLessonList.isEmpty()) {

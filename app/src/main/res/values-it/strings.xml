@@ -1,0 +1,333 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Tutoring Tracker</string>
+
+    <!-- Navigazione -->
+    <string name="tab_calendar">Calendario</string>
+    <string name="tab_students">Studenti</string>
+    <string name="tab_due">Incassi</string>
+    <string name="tab_tariffs">Tariffe</string>
+    <string name="tab_settings">Impostazioni</string>
+    <string name="navigate_up">Indietro</string>
+
+    <!-- Comuni -->
+    <string name="save">Salva</string>
+    <string name="cancel">Annulla</string>
+    <string name="delete">Elimina</string>
+    <string name="add">Aggiungi</string>
+    <string name="ok">OK</string>
+    <string name="paid">Pagata</string>
+    <string name="not_paid">Non pagata</string>
+    <string name="skipped">Saltata</string>
+    <string name="per_hour">all\'ora</string>
+    <string name="per_lesson">a lezione</string>
+    <string name="package_type">pacchetto</string>
+    <string name="package_title">Pacchetto</string>
+    <string name="amount_eur">Importo (€)</string>
+    <string name="tariff">Tariffa</string>
+    <string name="suffix_hour">/h</string>
+    <string name="suffix_lesson">/lezione</string>
+    <string name="join_dot">%1$s · %2$s</string>
+
+    <!-- Calendario + dialogo lezione -->
+    <string name="prev_month">Mese precedente</string>
+    <string name="next_month">Mese successivo</string>
+    <string name="prev_week">Settimana precedente</string>
+    <string name="next_week">Settimana successiva</string>
+    <string name="no_lessons">Nessuna lezione</string>
+    <string name="status_scheduled">In programma · %1$s</string>
+    <string name="status_to_confirm">Terminata · da confermare</string>
+    <string name="status_paid">Pagata · %1$s</string>
+    <string name="status_not_paid">NON pagata · %1$s</string>
+    <string name="status_skipped">Saltata</string>
+    <string name="lesson_held">Lezione svolta</string>
+    <string name="custom">Personalizzata</string>
+    <string name="total_due_line">Totale dovuto: %1$s</string>
+    <string name="total_due_paid">Totale dovuto: %1$s (pagato)</string>
+    <string name="add_lesson">Aggiungi lezione</string>
+    <string name="delete_lesson">Elimina lezione</string>
+    <string name="delete_payment">Elimina pagamento</string>
+
+    <!-- Studenti -->
+    <string name="students_empty">Nessuno studente.\nTocca + per aggiungerne uno.</string>
+    <string name="no_weekly_slot">Nessuno slot settimanale</string>
+    <string name="loop">(ciclo)</string>
+    <string name="add_student">Aggiungi studente</string>
+    <string name="new_student">Nuovo studente</string>
+    <string name="edit_student">Modifica studente</string>
+    <string name="name">Nome</string>
+    <string name="phone_optional">Telefono (facoltativo)</string>
+    <string name="notes_optional">Note (facoltative)</string>
+    <string name="weekly_slots">Slot settimanali</string>
+    <string name="slot_line">%1$s %2$s · %3$d min</string>
+    <string name="remove_slot">Rimuovi slot</string>
+    <string name="add_slot">Aggiungi slot</string>
+    <string name="tariff_cycle_help">Una tariffa = sempre quella. Più tariffe = si ripetono settimana per settimana (es. 15 €/h, poi 12,5 €/h, poi di nuovo 15 €/h…).</string>
+    <string name="week_n">Settimana %1$d: %2$s</string>
+    <string name="deleted_tariff">tariffa eliminata</string>
+    <string name="remove_from_cycle">Rimuovi dal ciclo</string>
+    <string name="add_tariff_to_cycle">Aggiungi tariffa al ciclo</string>
+    <string name="restart_cycle">Riavvia il ciclo dalla prossima lezione</string>
+    <string name="new_slot">Nuovo slot settimanale</string>
+    <string name="start_time">Inizio: %1$s</string>
+    <string name="duration_min">Durata (minuti)</string>
+    <string name="family_group">Famiglia / Gruppo Fratelli</string>
+    <string name="no_family">Nessuna (Individuale)</string>
+    <string name="create_family">+ Crea Nuovo Gruppo Famiglia</string>
+    <string name="family_name_prompt">Nome Famiglia</string>
+    <string name="default_family_name">Nuova famiglia</string>
+    <string name="rename_family">Rinomina famiglia</string>
+    <string name="tariff_cycle_start">Data Inizio Ciclo Tariffe</string>
+    <string name="tariff_cycle_start_line">Inizio ciclo tariffe: %1$s</string>
+    <string name="tariff_cycle_start_desc">Seleziona la data di inizio per allineare la rotazione settimanale delle tariffe.</string>
+    <string name="holiday_ranges">Periodi di Vacanza</string>
+    <string name="add_holiday_range">Aggiungi Periodo di Vacanza</string>
+    <string name="make_individual">Rendi Individuale</string>
+    <string name="shared_family_tariff">Ciclo tariffario condiviso della famiglia. Le modifiche si applicano a tutti i fratelli.</string>
+    <string name="remove_holiday">Rimuovi vacanza</string>
+    <string name="no_tariffs_available">Nessuna tariffa disponibile</string>
+    <string name="family_label">Famiglia: %1$s</string>
+    <string name="holiday_start">Inizio: %1$s</string>
+    <string name="holiday_end">Fine: %1$s</string>
+    <string name="past_date_prompt_title">Generare Lezioni Passate?</string>
+    <string name="past_date_prompt_desc">La data di inizio ciclo è nel passato. Desideri generare le lezioni passate come pagamenti dovuti?</string>
+    <string name="yes_generate">Sì, Genera</string>
+    <string name="no_skip">No</string>
+    <string name="add_new_tariff">Aggiungi nuova tariffa</string>
+    <string name="package_payment_prompt_title">Stato Pagamento Pacchetti</string>
+    <string name="package_payment_prompt_desc">Specifica quali pacchetti sono già stati pagati:</string>
+
+    <!-- Dettaglio studente -->
+    <string name="student_profile">Profilo Studente</string>
+    <string name="phone_label">Telefono: %1$s</string>
+    <string name="notes_label">Note: %1$s</string>
+    <string name="completed_lessons_label">Lezioni Svolte: %1$d</string>
+    <string name="purchased_packages_title">Pacchetti Acquistati e Stato Crediti</string>
+    <string name="lesson_dates_in_package">Lezioni scalate da questo pacchetto:</string>
+    <string name="no_lessons_in_package">Nessuna lezione scalata da questo pacchetto.</string>
+    <string name="payments_made">Pagamenti Effettuati</string>
+    <string name="lesson_history_title">Storico Lezioni Passate e Gestione Stati</string>
+    <string name="next_upcoming_lesson">Prossima lezione</string>
+    <string name="individual_lessons_title">Lezioni non coperte da un pacchetto</string>
+    <string name="lessons_history_title">Lezioni svolte / saltate (storico)</string>
+    <string name="badge_to_confirm">Da confermare</string>
+    <string name="badge_upcoming">In arrivo</string>
+    <string name="package_students">Studenti: %1$s</string>
+    <string name="lesson_actions">Azioni sulla lezione</string>
+    <string name="edit_lesson_details">Modifica dettagli…</string>
+    <string name="mark_paid">Segna come pagata</string>
+    <string name="mark_unpaid">Segna come non pagata</string>
+    <string name="mark_scheduled">Segna come in programma</string>
+    <string name="mark_skipped">Segna come saltata</string>
+    <string name="not_completed">Non Svolta</string>
+    <string name="package_active">Attivo (%1$d/%2$d utilizzati — %3$d rimanenti)</string>
+    <string name="package_exhausted">Completato / Esaurito</string>
+    <string name="type_delete_confirm">Digita \"ELIMINA\" per confermare</string>
+
+    <!-- Aiuti / Info -->
+    <string name="help_family_title">Famiglia / Gruppo Fratelli</string>
+    <string name="help_family_desc">Raggruppare gli studenti in una famiglia condivide il ciclo tariffario e raggruppa le lezioni non pagate per il pagamento collettivo.</string>
+    <string name="help_cycle_title">Ciclo Tariffario e Rotazione</string>
+    <string name="help_cycle_desc">I cicli tariffari si ripetono settimana per settimana. Se selezioni più tariffe, ruoteranno in sequenza a partire dalla data di inizio ciclo.</string>
+    <string name="help_holiday_title">Periodi di Vacanza</string>
+    <string name="help_holiday_desc">Le lezioni programmate durante un periodo di vacanza dello studente vengono automaticamente saltate ed escluse dalla generazione.</string>
+    <string name="help_advance_title">Pagamento Anticipato e Credito</string>
+    <string name="help_advance_desc">Registra pagamenti anticipati per accumulare un saldo di credito per le lezioni future.</string>
+    <string name="help_package_title">Tariffe a Pacchetto</string>
+    <string name="help_package_desc">Le tariffe a pacchetto consentono di addebitare un prezzo fisso per N lezioni in anticipo (es. 4 lezioni a 100€), riproporzionate in base alla durata.</string>
+
+    <!-- Incassi -->
+    <string name="total_due_title">Totale da incassare</string>
+    <string name="to_confirm_title">Da confermare (lezione terminata)</string>
+    <string name="mark_all_paid">Segna tutto come pagato</string>
+    <string name="nothing_to_collect">Niente da incassare al momento.</string>
+    <string name="record_payment">Registra Pagamento</string>
+    <string name="payment_type">Tipo di Pagamento</string>
+    <string name="advance_credit">Credito Anticipato</string>
+    <string name="adhoc_charge">Spesa Extra / Ad-hoc</string>
+    <string name="advance_credit_balance">Credito Anticipato: %1$s</string>
+    <string name="student_label">Studente: %1$s</string>
+    <string name="select_student">Scegli studente</string>
+    <string name="advance_amount_eur">Importo (€)</string>
+    <string name="advance_note_hint">Nota (facoltativa)</string>
+    <string name="mark_paid_immediately">Segna subito come pagata</string>
+    <string name="add_debit">Aggiungi Debito</string>
+    <string name="student_debits">Debiti Pregressi / Non Pagati</string>
+    <string name="monthly_income">Entrate Mese (Incassate): %1$s</string>
+    <string name="yearly_income">Entrate Anno: %1$s</string>
+    <string name="still_due">Ancora Dovuto: %1$s</string>
+    <string name="payment_history">Storico Pagamenti</string>
+    <string name="no_payments">Nessun pagamento registrato.</string>
+    <string name="package_credits">Crediti Pacchetti Attivi</string>
+    <string name="purchase_package">Acquista Pacchetto</string>
+    <string name="package_status">%1$d / %2$d lezioni utilizzate</string>
+    <plurals name="lessons_count">
+        <item quantity="one">%d lezione</item>
+        <item quantity="other">%d lezioni</item>
+    </plurals>
+
+    <!-- Tariffe -->
+    <string name="add_tariff">Aggiungi tariffa</string>
+    <string name="new_tariff">Nuova tariffa</string>
+    <string name="edit_tariff">Modifica tariffa</string>
+    <string name="tariff_name_hint">Nome (es. Standard)</string>
+    <string name="tariff_standard">Standard</string>
+    <string name="tariff_reduced">Ridotta</string>
+    <string name="tariff_package_standard">Pacchetto Standard (4 lezioni)</string>
+    <string name="tariff_package_reduced">Pacchetto Ridotto (4 lezioni)</string>
+    <string name="lessons_in_package">Lezioni nel pacchetto (es. 4)</string>
+    <string name="package_label">Pacchetto (%1$d lezioni)</string>
+
+    <!-- Impostazioni -->
+    <string name="settings_title">Impostazioni</string>
+    <string name="backup_title">Backup e Ripristino Dati Locali</string>
+    <string name="backup_desc">Esporta il database localmente per evitare la perdita di dati o importa un file di backup precedente.</string>
+    <string name="export_backup">Esporta Backup</string>
+    <string name="import_backup">Importa Backup</string>
+    <string name="backup_export_ok">Backup esportato con successo</string>
+    <string name="backup_export_failed">Esportazione non riuscita</string>
+    <string name="backup_import_ok">Backup importato con successo</string>
+    <string name="clear_data_title">Cancella Tutti i Dati</string>
+    <string name="clear_data_warning">ATTENZIONE: Questa azione è permanente e non può essere annullata. Tutti gli studenti, le lezioni, le tariffe, le famiglie e lo storico pagamenti verranno eliminati definitivamente.</string>
+    <string name="clear_data_guide">Guida: Per cancellare tutti i dati e ricominciare da zero, digita \"ELIMINA\" nel campo sottostante per abilitare il pulsante di conferma.</string>
+    <string name="delete_confirmation_keyword">ELIMINA</string>
+    <string name="clear_all_data_action">Cancella Tutti i Dati</string>
+
+    <!-- Notifica -->
+    <string name="notif_channel">Promemoria lezioni</string>
+    <string name="notif_title">Lezione terminata – %1$s</string>
+    <string name="notif_text">%1$s ha pagato? Predefinito: %2$s. Tocca per scegliere un\'altra tariffa.</string>
+    <string name="notif_big">%1$s ha pagato? Predefinito: %2$s.\nTocca per scegliere un\'altra tariffa o segnarla come saltata.</string>
+
+    <!-- Pacchetti / backup -->
+    <string name="covered_by_package">Coperta dal pacchetto</string>
+    <string name="package_unpaid">Non pagato</string>
+    <string name="package_shared_family">Pacchetto condiviso della famiglia</string>
+    <string name="import_invalid_file">Il file selezionato non è un backup valido.</string>
+
+    <!-- Descrizioni del registro pagamenti (salvate con ogni pagamento) -->
+    <string name="pay_advance">Pagamento anticipato / credito</string>
+    <string name="pay_debit_settlement">Saldo debito</string>
+    <string name="pay_package_purchase">Acquisto pacchetto (%1$d lezioni)</string>
+    <string name="pay_package_settlement">Saldo pacchetto (%1$d lezioni)</string>
+    <string name="pay_adhoc">Lezione extra</string>
+    <string name="pay_adhoc_tariff">Lezione extra: %1$s</string>
+    <string name="pay_package_paid">Pacchetto pagato (%1$s)</string>
+    <string name="pay_lesson">Pagamento lezione</string>
+    <string name="pay_family_lesson">Pagamento lezioni famiglia</string>
+
+    <!-- Conferme / comuni -->
+    <string name="confirm_title">Sei sicuro?</string>
+    <string name="close">Chiudi</string>
+    <string name="confirm_delete_package">Eliminare questo pacchetto? Se era pagato, le sue lezioni restano saldate e il pagamento resta nello storico; altrimenti le sue lezioni tornano da incassare.</string>
+    <string name="confirm_delete_payment">Eliminare questo pagamento dallo storico? Le entrate cambiano, ma le lezioni che aveva saldato restano segnate come pagate.</string>
+    <string name="confirm_delete_student">Eliminare lo studente con tutte le lezioni, i pagamenti e i pacchetti? Non si può annullare.</string>
+    <string name="confirm_delete_lesson">Eliminare questa lezione?</string>
+
+    <!-- Incassi -->
+    <string name="siblings_suffix">(Fratelli)</string>
+    <string name="unpaid_package_title">Pacchetto non pagato</string>
+    <string name="unpaid_packages_title">Pacchetti non pagati</string>
+    <string name="unpaid_package_status">Pacchetto non pagato (%1$d/%2$d utilizzate)</string>
+    <string name="manual_debit">Debito manuale</string>
+    <string name="tariff_label">Tariffa: %1$s</string>
+    <string name="select_tariff">Scegli tariffa</string>
+    <string name="confirm_all_paid">Conferma tutte (pagate)</string>
+    <string name="confirm_all_unpaid">Conferma tutte (non pagate)</string>
+    <string name="suffix_package">(pacchetto da %1$d lezioni)</string>
+
+    <!-- Report -->
+    <string name="reports_title">Report</string>
+    <string name="income_last_12">Entrate, ultimi 12 mesi</string>
+    <string name="report_held">Lezioni svolte: %1$d</string>
+    <string name="report_skipped">Lezioni saltate: %1$d</string>
+    <string name="report_hours">Ore di lezione: %1$s</string>
+    <string name="report_income">Entrate del mese: %1$s</string>
+    <string name="income_by_student">Entrate per studente</string>
+
+    <!-- Calendario / lezioni -->
+    <string name="today">Oggi</string>
+    <string name="date_label">Data: %1$s</string>
+    <string name="overlap_warning">Si sovrappone a %1$s alle %2$s</string>
+    <string name="day_description">Giorno %1$d, %2$d lezioni, %3$d non pagate</string>
+    <string name="lesson_notes">Note (facoltative)</string>
+    <string name="makeup_lesson">Programma recupero</string>
+    <string name="reschedule_lesson">Sposta lezione</string>
+
+    <!-- Studenti -->
+    <string name="search_students">Cerca studenti</string>
+    <string name="show_archived">Mostra archiviati</string>
+    <string name="archived">archiviato</string>
+    <string name="archive_student">Archiviato (nessuna nuova lezione)</string>
+    <string name="no_holidays">Nessun periodo di vacanza</string>
+    <string name="status_line">Stato: %1$s</string>
+    <string name="lesson_history_line">%1$s · %2$s · Dovuto: %3$s</string>
+    <string name="share_statement">Condividi estratto conto</string>
+    <string name="send_whatsapp">WhatsApp</string>
+    <string name="statement_header">Estratto conto di %1$s:</string>
+    <string name="statement_line">• %1$s – %2$s</string>
+    <string name="statement_package">• Pacchetto (%1$d lezioni) – %2$s</string>
+    <string name="statement_total">Totale da pagare: %1$s</string>
+
+    <!-- Impostazioni -->
+    <string name="export_ics_title">Esporta calendario</string>
+    <string name="export_ics_desc">Esporta tutte le lezioni in un file .ics per Google Calendar o altre app.</string>
+    <string name="export_ics">Esporta calendario (.ics)</string>
+    <string name="app_lock_title">Blocco app</string>
+    <string name="app_lock_desc">Chiede PIN, sequenza o impronta del dispositivo all\'apertura dell\'app.</string>
+    <string name="app_lock_unavailable">Imposta un blocco schermo sul dispositivo per attivare il blocco app.</string>
+    <string name="unlock">Sblocca</string>
+
+    <!-- Pagamenti parziali / pacchetti / viste calendario / annulla / widget -->
+    <string name="status_partial">Pagata in parte · restano %1$s</string>
+    <string name="received_amount">Ricevuto (€)</string>
+    <string name="paid_in_full">Pagata per intero</string>
+    <string name="credit_applied_line">Saldata con credito anticipato: %1$s</string>
+    <string name="remaining_line">Ancora da incassare: %1$s</string>
+    <string name="receive_payment">Registra pagamento</string>
+    <string name="receive_payment_hint">Da incassare ora: %1$s. Si saldano prima le lezioni più vecchie; l\'eccedenza diventa credito anticipato.</string>
+    <string name="package_invalidate">Non più valido</string>
+    <string name="package_reactivate">Rendi di nuovo valido</string>
+    <string name="package_not_valid">Non più valido</string>
+    <string name="invalid_packages_title">Pacchetti non più validi</string>
+    <string name="view_month">Mese</string>
+    <string name="view_week">Settimana</string>
+    <string name="view_agenda">Agenda</string>
+    <string name="agenda_title">Prossimi 30 giorni</string>
+    <string name="undo">Annulla</string>
+    <string name="undo_confirmed">Lezioni confermate</string>
+    <string name="undo_lesson_deleted">Lezione eliminata</string>
+    <string name="undo_marked_paid">Segnate come pagate</string>
+    <string name="share_pdf">PDF</string>
+    <string name="widget_today">Oggi</string>
+    <string name="widget_tomorrow">Domani</string>
+    <string name="widget_empty">Nessuna lezione</string>
+    <string name="widget_description">Lezioni di oggi e domani</string>
+    <string name="active_cycle">Ciclo attivo</string>
+    <string name="payment_scope">Ambito di pagamento</string>
+    <string name="single_lesson">Lezione singola</string>
+    <string name="entire_package">Intero pacchetto</string>
+    <string name="assign_to_package">Assegna al pacchetto</string>
+    <string name="remove_from_package">Rimuovi dal pacchetto</string>
+    <string name="select_package">Seleziona pacchetto</string>
+    <string name="save_as_tariff">Salva come tariffa</string>
+    <string name="active_package_present">📦 Pacchetto Attivo Presente</string>
+    <string name="package_status_details">• %1$s: %2$d/%3$d utilizzati (%4$d rimanenti)</string>
+    <string name="package_auto_deduct_note">↳ Questa lezione scalerà automaticamente 1 credito dal pacchetto attuale (nessun nuovo pagamento richiesto).</string>
+    <string name="package_active_warning">⚠️ Nota: Hai selezionato una tariffa a pacchetto mentre esiste già un pacchetto attivo. Questo acquisterà un NUOVO pacchetto.</string>
+    <string name="not_in_package">Non in un pacchetto</string>
+    <string name="deduct_from_package">Scala da pacchetto</string>
+    <string name="paying_new_package">💳 Pagamento di un NUOVO Pacchetto</string>
+    <string name="new_package_purchase_desc">Questo acquisterà e addebiterà un nuovo pacchetto di %1$d lezioni.</string>
+    <string name="individual_lesson_payment_desc">· Pagamento lezione individuale (fatturato normalmente)</string>
+    <string name="covered_by_format">Coperto da: %1$s</string>
+    <string name="package_billing_status_title">Stato Pacchetto e Fatturazione</string>
+    <string name="covered_by_package_label">Coperto da Pacchetto: %1$s</string>
+    <string name="package_lessons_progress">%1$d / %2$d lezioni utilizzate (%3$d rimanenti)</string>
+    <string name="purchasing_new_package_title">🛒 Acquisto Nuovo Pacchetto</string>
+    <string name="purchasing_new_package_desc">Questa lezione avvia e addebita un nuovo pacchetto di %1$d lezioni.</string>
+    <string name="available_packages_title">📦 Pacchetti Attivi Disponibili</string>
+    <string name="deduct_from_this_package">Scala 1 credito</string>
+    <string name="individual_lesson_title">👤 Lezione Singola / Individuale</string>
+    <string name="individual_lesson_desc">Fatturata normalmente come tariffa oraria o a lezione standard/personalizzata.</string>
+</resources>

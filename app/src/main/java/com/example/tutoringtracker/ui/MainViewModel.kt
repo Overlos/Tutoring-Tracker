@@ -1,0 +1,272 @@
+package com.example.tutoringtracker.ui
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.example.tutoringtracker.data.AdvancePayment
+import com.example.tutoringtracker.data.Family
+import com.example.tutoringtracker.data.Holiday
+import com.example.tutoringtracker.data.Lesson
+import com.example.tutoringtracker.data.PaymentLog
+import com.example.tutoringtracker.data.LessonStatus
+import com.example.tutoringtracker.data.RateType
+import com.example.tutoringtracker.data.Repository
+import com.example.tutoringtracker.data.SlotDraft
+import com.example.tutoringtracker.data.Student
+import com.example.tutoringtracker.data.StudentDebit
+import com.example.tutoringtracker.data.StudentPackage
+import com.example.tutoringtracker.data.Tariff
+import com.example.tutoringtracker.data.endDateTime
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val _repositoryFlow = MutableStateFlow(Repository(application))
+    private val repository get() = _repositoryFlow.value
+
+    private fun <T> Flow<T>.asState(initialValue: T): StateFlow<T> =
+        stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initialValue)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val tariffs = _repositoryFlow.flatMapLatest { it.tariffs }.asState(emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val students = _repositoryFlow.flatMapLatest { it.students }.asState(emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val families = _repositoryFlow.flatMapLatest { it.families }.asState(emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val slots = _repositoryFlow.flatMapLatest { it.slots }.asState(emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val unpaid = _repositoryFlow.flatMapLatest { it.unpaid }.asState(emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val advancePayments = _repositoryFlow.flatMapLatest { it.advancePayments }.asState(emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val holidays = _repositoryFlow.flatMapLatest { it.holidays }.asState(emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val studentDebits = _repositoryFlow.flatMapLatest { it.studentDebits }.asState(emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val payments = _repositoryFlow.flatMapLatest { it.payments }.asState(emptyList())
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val studentPackages = _repositoryFlow.flatMapLatest { it.studentPackages }.asState(emptyList())
+
+    /** Every lesson, live: the student detail screen is built from this, so it is always up to date. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val allLessons = _repositoryFlow.flatMapLatest { it.allLessons }.asState(emptyList())
+
+    // Calendar state
+    val month = MutableStateFlow(YearMonth.now())
+    val selectedDay = MutableStateFlow(LocalDate.now())
+
+    /** Exactly the lessons of [month]: used by the reports. */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val monthLessons = combine(_repositoryFlow, month) { repo, yearMonth ->
+        repo to yearMonth
+    }.flatMapLatest { (repo, yearMonth) ->
+        repo.lessonsBetween(yearMonth.atDay(1).toEpochDay(), yearMonth.atEndOfMonth().toEpochDay())
+    }.asState(emptyList())
+
+    /**
+     * The lessons of [month] plus a week on each side, so the week view never shows an empty
+     * week when it crosses the end (or the start) of a month.
+     */
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val calendarLessons = combine(_repositoryFlow, month) { repo, yearMonth ->
+        repo to yearMonth
+    }.flatMapLatest { (repo, yearMonth) ->
+        repo.lessonsBetween(
+            yearMonth.atDay(1).minusDays(7).toEpochDay(),
+            yearMonth.atEndOfMonth().plusDays(7).toEpochDay()
+        )
+    }.map { lessons ->
+        val today = LocalDate.now().toEpochDay()
+        val currentYearMonth = YearMonth.now()
+        val nextYearMonth = currentYearMonth.plusMonths(1)
+        lessons.filter { lesson ->
+            if (lesson.status != LessonStatus.SCHEDULED || lesson.epochDay <= today) {
+                true
+            } else {
+                val lessonYM = YearMonth.from(LocalDate.ofEpochDay(lesson.epochDay))
+                val isPackageLesson = lesson.rateType == RateType.PACKAGE || lesson.packageId != null
+                if (isPackageLesson) {
+                    lessonYM == currentYearMonth || lessonYM == nextYearMonth
+                } else {
+                    lessonYM == currentYearMonth
+                }
+            }
+        }
+    }.asState(emptyList())
+
+    private val tick = flow { while (true) { emit(Unit); delay(60_000) } }
+    val monthlyIncome = combine(payments, tick) { list, _ ->
+        val ym = YearMonth.now()
+        list.filter { YearMonth.from(LocalDate.ofEpochDay(it.epochDay)) == ym }.sumOf { it.amount }
+    }.asState(0.0)
+
+    val yearlyIncome = combine(payments, tick) { list, _ ->
+        val year = LocalDate.now().year
+        list.filter { LocalDate.ofEpochDay(it.epochDay).year == year }.sumOf { it.amount }
+    }.asState(0.0)
+
+    // Lessons whose end time has passed but that were never marked held/skipped.
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pending = combine(
+        _repositoryFlow.flatMapLatest { it.scheduledUpTo(LocalDate.now().toEpochDay() + 1) },
+        tick
+    ) { list, _ ->
+        val now = LocalDateTime.now()
+        list.filter { it.endDateTime().isBefore(now) }
+    }.asState(emptyList())
+
+    fun goToMonth(yearMonth: YearMonth) {
+        month.value = yearMonth
+        selectedDay.value = if (yearMonth == YearMonth.now()) LocalDate.now() else yearMonth.atDay(1)
+    }
+
+    /** Selects a day and moves the loaded month with it (used by the week view). */
+    fun selectDay(date: LocalDate) {
+        selectedDay.value = date
+        month.value = YearMonth.from(date)
+    }
+
+    // Lesson dialog (opened from calendar, due list, or a notification tap)
+    val openLessonId = MutableStateFlow<Long?>(null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val openLesson = combine(_repositoryFlow, openLessonId) { repo, id ->
+        repo to id
+    }.flatMapLatest { (repo, id) ->
+        if (id == null) flowOf<Lesson?>(null) else repo.lessonFlow(id)
+    }.asState(null)
+
+    // Actions
+    fun refresh() = viewModelScope.launch { repository.generateLessons() }
+
+    suspend fun getStudent(id: Long) = repository.student(id)
+    suspend fun getFamily(id: Long) = repository.family(id)
+    suspend fun getSlotsOf(studentId: Long) = repository.slotsOf(studentId)
+    suspend fun getHolidaysOf(studentId: Long) = repository.holidaysOf(studentId)
+    suspend fun getDebitsOf(studentId: Long) = repository.debitsOf(studentId)
+    suspend fun getPaymentsOf(studentId: Long) = repository.paymentsOf(studentId)
+    suspend fun getLessonsOfStudent(studentId: Long) = repository.lessonsOfStudent(studentId)
+    suspend fun getPackagesForStudent(studentId: Long) = repository.packagesForStudent(studentId)
+
+    fun saveStudent(student: Student, slots: List<SlotDraft>, restartCycle: Boolean, generatePastLessons: Boolean = false) =
+        viewModelScope.launch { repository.saveStudent(student, slots, restartCycle, generatePastLessons) }
+
+    /**
+     * [holidays] = null leaves the stored holidays untouched (existing students save their holidays
+     * immediately); a list replaces them (new students: the holidays picked before the first save).
+     */
+    fun saveStudentWithPackages(
+        student: Student,
+        slots: List<SlotDraft>,
+        restartCycle: Boolean,
+        generatePastLessons: Boolean,
+        packagePaidMap: Map<Long, Boolean>,
+        holidays: List<Holiday>? = null
+    ) = viewModelScope.launch {
+        repository.saveStudentWithPackages(student, slots, restartCycle, generatePastLessons, packagePaidMap, holidays)
+    }
+
+    fun deleteStudent(id: Long) = viewModelScope.launch { repository.deleteStudent(id) }
+
+    fun saveFamily(family: Family, onCreated: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            val id = repository.saveFamily(family)
+            onCreated(id)
+        }
+    }
+    fun deleteFamily(familyId: Long) = viewModelScope.launch { repository.deleteFamily(familyId) }
+
+    fun saveAdvancePayment(payment: AdvancePayment) = viewModelScope.launch { repository.saveAdvancePayment(payment) }
+    fun deleteAdvancePayment(payment: AdvancePayment) = viewModelScope.launch { repository.deleteAdvancePayment(payment) }
+
+    fun saveDebit(debit: StudentDebit) = viewModelScope.launch { repository.saveDebit(debit) }
+    fun deleteDebit(debit: StudentDebit) = viewModelScope.launch { repository.deleteDebit(debit) }
+    fun markAllDebitsPaid(studentId: Long) = viewModelScope.launch { repository.markAllDebitsPaid(studentId) }
+
+    fun savePackage(pkg: StudentPackage) = viewModelScope.launch { repository.savePackage(pkg) }
+    fun markPackagePaid(pkg: StudentPackage) = viewModelScope.launch { repository.markPackagePaid(pkg) }
+    fun deletePackage(pkg: StudentPackage) = viewModelScope.launch { repository.deletePackage(pkg) }
+
+    fun saveHoliday(holiday: Holiday) = viewModelScope.launch { repository.saveHoliday(holiday) }
+    fun deleteHoliday(holiday: Holiday) = viewModelScope.launch { repository.deleteHoliday(holiday) }
+
+    fun createAdHocLesson(
+        studentId: Long,
+        epochDay: Long,
+        startMinutes: Int,
+        durationMinutes: Int,
+        rateAmount: Double,
+        rateType: RateType,
+        tariffId: Long?,
+        status: LessonStatus,
+        paid: Boolean,
+        payEntirePackage: Boolean = false,
+        receivedAmount: Double? = null
+    ) = viewModelScope.launch {
+        repository.createAdHocLesson(studentId, epochDay, startMinutes, durationMinutes, rateAmount, rateType, tariffId, status, paid, payEntirePackage, receivedAmount)
+    }
+
+    fun closeLesson(
+        id: Long,
+        status: LessonStatus,
+        rate: Double,
+        type: RateType,
+        tariffId: Long?,
+        paid: Boolean,
+        payEntirePackage: Boolean = false,
+        receivedAmount: Double? = null
+    ) = viewModelScope.launch {
+        repository.closeLesson(id, status, rate, type, tariffId, paid, payEntirePackage, receivedAmount)
+    }
+
+    fun assignLessonToPackage(lessonId: Long, packageId: Long?) =
+        viewModelScope.launch { repository.assignLessonToPackage(lessonId, packageId) }
+
+    fun deleteLesson(id: Long) = viewModelScope.launch { repository.deleteLesson(id) }
+    fun deletePayment(payment: PaymentLog) = viewModelScope.launch { repository.deletePayment(payment) }
+    fun clearAllData() = viewModelScope.launch { repository.clearAllData() }
+
+    fun markAllPaid(studentId: Long) = viewModelScope.launch { repository.markAllPaid(studentId) }
+    fun markAllFamilyPaid(familyId: Long) = viewModelScope.launch { repository.markAllFamilyPaid(familyId) }
+
+    /** [onSaved] receives the id of the saved tariff (so a tariff created in the student editor can be added to the cycle). */
+    fun saveTariff(tariff: Tariff, onSaved: (Long) -> Unit = {}) {
+        viewModelScope.launch {
+            val id = repository.saveTariff(tariff)
+            onSaved(id)
+        }
+    }
+    fun deleteTariff(tariff: Tariff) = viewModelScope.launch { repository.deleteTariff(tariff) }
+
+    fun exportBackup(uri: android.net.Uri, onResult: (Boolean) -> Unit) {
+        viewModelScope.launch {
+            onResult(com.example.tutoringtracker.data.BackupManager.export(getApplication<Application>(), uri))
+        }
+    }
+
+    fun importBackup(uri: android.net.Uri, onResult: (Boolean, String?) -> Unit) {
+        viewModelScope.launch {
+            val result = com.example.tutoringtracker.data.BackupManager.import(getApplication<Application>(), uri)
+            // Always a fresh Repository: the old one points at a database that was closed.
+            _repositoryFlow.value = Repository(getApplication<Application>())
+            if (result.isSuccess) repository.generateLessons()
+            onResult(result.isSuccess, result.exceptionOrNull()?.localizedMessage)
+        }
+    }
+}

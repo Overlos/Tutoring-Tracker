@@ -1,8 +1,5 @@
 package com.example.tutoringtracker.data
 
-/** A held lesson with a regular (non-custom) tariff draws one credit from a package. */
-fun Lesson.usesPackageCredit(): Boolean = status == LessonStatus.DONE && tariffId != null
-
 /**
  * Lessons a package may ever touch: not skipped, billed with a regular tariff (custom / ad-hoc prices
  * have tariffId == null and are never rewritten), and with no money received yet (cash or credit: amountPaid is written whenever a lesson is settled).

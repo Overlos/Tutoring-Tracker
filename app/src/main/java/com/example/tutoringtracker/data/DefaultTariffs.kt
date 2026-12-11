@@ -16,7 +16,9 @@ object DefaultTariffs {
     fun build(context: Context): List<Tariff> = listOf(
         Tariff(
             name = context.getString(R.string.tariff_standard),
-            amount = 15.0, type = RateType.PER_HOUR, packageLessons = 4
+            amount = 15.0,
+            type = RateType.PER_HOUR,
+            packageLessons = 4,
         ),
         Tariff(
             name = context.getString(R.string.tariff_reduced),

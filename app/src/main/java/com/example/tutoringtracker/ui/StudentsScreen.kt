@@ -64,12 +64,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.tutoringtracker.R
+import com.example.tutoringtracker.data.Family
 import com.example.tutoringtracker.data.Holiday
 import com.example.tutoringtracker.data.RateType
 import com.example.tutoringtracker.data.SlotDraft
 import com.example.tutoringtracker.data.Student
 import com.example.tutoringtracker.data.Tariff
-import com.example.tutoringtracker.data.Family
+import com.example.tutoringtracker.data.BalanceCalculator
 import com.example.tutoringtracker.data.formatCurrency
 import com.example.tutoringtracker.data.formatDateLabel
 import com.example.tutoringtracker.data.formatTime
@@ -116,7 +117,25 @@ fun StudentsScreen(
     val families by viewModel.families.collectAsState()
     val slots by viewModel.slots.collectAsState()
     val tariffs by viewModel.tariffs.collectAsState()
+    val unpaidLessons by viewModel.unpaid.collectAsState()
+    val studentDebits by viewModel.studentDebits.collectAsState()
+    val studentPackages by viewModel.studentPackages.collectAsState()
+    val advancePayments by viewModel.advancePayments.collectAsState()
+    val allLessons by viewModel.allLessons.collectAsState()
     val familiesMap = families.associateBy { it.id }
+
+    val balances = remember(students, families, unpaidLessons, studentDebits, studentPackages, advancePayments, allLessons) {
+        BalanceCalculator.compute(
+            students = students,
+            families = families,
+            unpaidLessons = unpaidLessons,
+            creditPaidLessons = allLessons.filter { it.creditApplied > 0.0 },
+            debits = studentDebits,
+            packages = studentPackages,
+            advances = advancePayments
+        )
+    }
+    val balanceMap = balances.associateBy { it.key }
 
     Box(modifier = Modifier.fillMaxSize()) {
         if (students.isEmpty()) {
@@ -137,6 +156,8 @@ fun StudentsScreen(
                 val cycleStr = family?.tariffCycle.takeIf { !it.isNullOrBlank() } ?: student.tariffCycle
                 val tariffLabels = cycleStr.split(",").mapNotNull { it.trim().toLongOrNull() }
                     .mapNotNull { id -> tariffs.firstOrNull { it.id == id }?.getLabel() }
+                val scopeKey = BalanceCalculator.scopeKey(student.familyId, student.id)
+                val balance = balanceMap[scopeKey]
 
                 Card(modifier = Modifier.fillMaxWidth().clickable { onStudentClick(student.id) }) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -165,6 +186,35 @@ fun StudentsScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.outline
                             )
+                        }
+                        if (balance != null) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (balance.net > 0.0) {
+                                    Text(
+                                        text = stringResource(R.string.still_due, formatCurrency(balance.net)),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.error,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                } else {
+                                    Text(
+                                        text = stringResource(R.string.paid_in_full),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (balance.credit > 0.0) {
+                                    Text(
+                                        text = stringResource(R.string.advance_credit_balance, formatCurrency(balance.credit)),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
                         }
                     }
                 }

@@ -1,39 +1,46 @@
-# Unpaid Packages in Payments & FIFO Deduction
+# Code Simplification and Cleanup Plan
 
-Ensure packages and lessons follow exact financial rules:
-1. **Unpaid Packages in Payments (Due Section)**: Unpaid packages (whether completed or not) are listed in the Payments/Due section and contribute to the total amount due.
-2. **FIFO Tuition Deduction**: Tuition lessons are deducted from active packages in FIFO order, even if the package has not been paid for yet.
-3. **Paid Packages**: Listed in active package credits until exhausted.
-4. **Student / Family Summary**: Always list everything comprehensively in `StudentDetailScreen`.
+This plan outlines the refactoring steps to simplify, compact, and clean up warnings across the codebase of Tutoring Tracker.
 
 ## User Review Required
 
 > [!IMPORTANT]
-> **Package Financial Rules**:
-> - `StudentPackage` includes a `paid` boolean flag.
-> - Unpaid packages contribute to `totalAmountDue` and appear in the Payments/Due screen.
-> - Lessons consume package credits in FIFO order regardless of payment status.
+> Unused helper functions and methods (such as unused repository/viewmodel functions and extension functions like `usesPackageCredit()`, `shareStatementPdf()`) will be removed to keep the codebase lean and compact.
+
+## Open Questions
+
+- None. All refactoring targets identified static analysis warnings, unused code, and readability improvements.
 
 ## Proposed Changes
 
-### Data Layer (`com.example.tutoringtracker.data`)
+### Data & Utility Layer
+- [MODIFY] [PackageAllocator.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/data/PackageAllocator.kt): Remove unused `usesPackageCredit()`, simplify type arguments and sequences.
+- [MODIFY] [Balances.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/data/Balances.kt): Fix destructuring warning.
+- [MODIFY] [DefaultTariffs.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/data/DefaultTariffs.kt): Add missing trailing comma.
+- [MODIFY] [Entities.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/data/Entities.kt): Clean up formatting warnings and trailing commas.
+- [MODIFY] [BackupManager.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/data/BackupManager.kt): Remove unused `context` parameter in `resetInstance`.
+- [MODIFY] [Repository.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/data/Repository.kt): Remove unused DAO wrapper methods if unreferenced, clean up warnings.
 
-#### [MODIFY] [Entities.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/data/Entities.kt)
-- Add `paid: Boolean = true` to `StudentPackage`. Increment DB version to 8.
+### Notifications & Widgets
+- [MODIFY] [DailyWorker.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/notif/DailyWorker.kt): Remove unused `e` parameter in catch block.
+- [MODIFY] [Notifications.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/notif/Notifications.kt): Add missing trailing comma, clean up filter expressions.
+- [MODIFY] [LessonWidgetProvider.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/widget/LessonWidgetProvider.kt): Add trailing comma, clean up collection operations.
 
-#### [MODIFY] [Repository.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/data/Repository.kt)
-- Update package consumption to deduct from active packages regardless of payment status.
-
-### UI Layer (`com.example.tutoringtracker.ui`)
-
-#### [MODIFY] [DueScreen.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/ui/DueScreen.kt)
-- Include unpaid packages in `totalAmountDue` and display them in the Payments/Due section with a "Mark Paid" action.
+### UI & ViewModel Layer
+- [MODIFY] [MainActivity.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/MainActivity.kt): Add clarifying parentheses for permission check expression.
+- [MODIFY] [TutoringApp.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/TutoringApp.kt): Specify parameter name for boolean literal and add trailing comma.
+- [MODIFY] [StatementPdf.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/ui/StatementPdf.kt): Remove unused `shareStatementPdf`, simplify string templates and parentheses.
+- [MODIFY] [Labels.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/ui/Labels.kt): Fix `@StringRes` parameter target warning.
+- [MODIFY] [MainViewModel.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/ui/MainViewModel.kt): Remove unused properties/methods and convert legacy delay to Duration.
+- [MODIFY] [SettingsScreen.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/ui/SettingsScreen.kt): Clean up boolean literals and trailing commas.
+- [MODIFY] [TariffsScreen.kt](file:///C:/Users/andre/AndroidStudioProjects/TutoringTracker/app/src/main/java/com/example/tutoringtracker/ui/TariffsScreen.kt): Clean up trailing commas and expressions.
 
 ## Verification Plan
 
 ### Automated Tests
-- Run unit tests: `./gradlew :app:testDebugUnitTest`.
+- Run unit tests and instrumentation tests via `gradle_build("app:testDebugUnitTest")`.
+- Run build via `gradle_build("app:assembleDebug")`.
+- Run lint via `gradle_build("app:lintDebug")`.
 
 ### Manual Verification
-- Purchase an unpaid package, verify it appears in the Payments/Due screen and contributes to total due.
-- Complete lessons and verify tuition is deducted from the unpaid package in FIFO order.
+- None required (pure code cleanup and warning resolution with full test coverage).

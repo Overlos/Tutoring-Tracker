@@ -26,7 +26,7 @@ class LessonWidgetProvider : AppWidgetProvider() {
                 val body = buildBody(context)
                 val open = PendingIntent.getActivity(
                     context, 0, Intent(context, MainActivity::class.java),
-                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
                 appWidgetIds.forEach { id ->
                     val views = RemoteViews(context.packageName, R.layout.widget_lessons)

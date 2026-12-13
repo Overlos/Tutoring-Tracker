@@ -3,6 +3,7 @@ package com.example.tutoringtracker.data
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.net.Uri
+import com.example.tutoringtracker.notif.NotificationHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -19,12 +20,12 @@ object BackupManager {
     suspend fun export(context: Context, uri: Uri): Boolean = withContext(Dispatchers.IO) {
         try {
             Repository.withWriteLock {
-                try {
-                    AppDatabase.get(context).openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").close()
-                } catch (_: Exception) {}
+                // The newest changes live in the -wal file until a checkpoint: a backup without one would miss them.
+                if (!checkpoint(context)) return@withWriteLock false
                 val dbFile = context.getDatabasePath(AppDatabase.FILE_NAME)
                 if (!dbFile.exists()) return@withWriteLock false
-                val out = context.contentResolver.openOutputStream(uri) ?: return@withWriteLock false
+                // "wt" truncates: overwriting a larger old backup must not leave its tail behind.
+                val out = context.contentResolver.openOutputStream(uri, "wt") ?: return@withWriteLock false
                 out.use { o -> dbFile.inputStream().use { it.copyTo(o) } }
                 true
             }
@@ -32,6 +33,15 @@ object BackupManager {
             false
         }
     }
+
+    /**
+     * Moves everything from the write-ahead log into the database file. The cursor must be read: Android
+     * only executes the PRAGMA when the first row is fetched. Returns false when readers kept it busy.
+     */
+    private fun checkpoint(context: Context): Boolean =
+        AppDatabase.get(context).openHelper.writableDatabase.query("PRAGMA wal_checkpoint(TRUNCATE)").use { c ->
+            !c.moveToFirst() || c.getInt(0) == 0
+        }
 
     /** Throws with a technical message when the file is not an acceptable backup. */
     private fun validate(file: File) {
@@ -72,9 +82,11 @@ object BackupManager {
             validate(staging)
 
             Repository.withWriteLock {
-                // 2. Make the live file self-contained and keep a rollback copy.
+                // 2. Make the live file self-contained and keep a rollback copy. Reminders of the old
+                //    lessons are cancelled: their ids mean different lessons in the imported data.
                 try {
-                    AppDatabase.get(context).openHelper.writableDatabase.query("PRAGMA wal_checkpoint(FULL)").close()
+                    AppDatabase.get(context).dao().allScheduled().forEach { NotificationHelper.cancel(context, it.id) }
+                    checkpoint(context)
                 } catch (_: Exception) {}
                 AppDatabase.resetInstance(context)
                 if (dbFile.exists()) dbFile.copyTo(rollback, overwrite = true)

@@ -104,7 +104,20 @@ data class Lesson(
     val creditPaid: Boolean = false,
     val creditApplied: Double = 0.0,
     /** Package that pays for this lesson (null = billed normally). Maintained by Repository.reconcilePackages(). */
-    val packageId: Long? = null
+    val packageId: Long? = null,
+    /** The price of this upcoming lesson was chosen by hand: the tariff cycle must not overwrite it. */
+    val priceLocked: Boolean = false
+)
+
+/**
+ * A lesson of a weekly slot that was deleted by hand. Without this memory the calendar generator would
+ * create it again at the next app start.
+ */
+@Entity(primaryKeys = ["studentId", "epochDay", "startMinutes"])
+data class DeletedSlotLesson(
+    val studentId: Long,
+    val epochDay: Long,
+    val startMinutes: Int
 )
 
 /** Advance payment / credit balance entry for future lessons. */
@@ -203,6 +216,10 @@ data class StudentPackage(
     val invalidFromEpochDay: Long? = null
 )
 
+/** True when a lesson on [day] may still take a credit from this package. */
+fun StudentPackage.canCover(day: Long): Boolean =
+    active && (invalidFromEpochDay == null || day < invalidFromEpochDay)
+
 /** Used by the student editor before saving. */
 data class SlotDraft(val day: Int, val start: Int, val duration: Int)
 
@@ -216,6 +233,28 @@ fun computeAmount(rate: Double, type: RateType, durationMinutes: Int, packageLes
             RateType.PACKAGE -> if (packageLessons > 0) (rate / packageLessons) * (durationMinutes / 60.0) else rate
         }
     )
+
+/** Epoch day of the Monday of the week that contains [epochDay] (1970-01-01 was a Thursday). */
+fun mondayOf(epochDay: Long): Long = epochDay - Math.floorMod(epochDay + 3, 7L)
+
+/** Default tariff for a lesson on [day]: walks the student's or family's tariff cycle week by week. */
+fun defaultTariffFor(
+    student: Student,
+    day: Long,
+    tariffs: List<Tariff>,
+    familiesMap: Map<Long, Family>
+): Tariff? {
+    val fallback = tariffs.minByOrNull { it.id }
+    val family = student.familyId?.let { familiesMap[it] }
+    val cycleStr = family?.tariffCycle?.takeIf { it.isNotBlank() } ?: student.tariffCycle
+    val startDay = family?.cycleStartEpochDay ?: student.cycleStartEpochDay
+
+    val ids = cycleStr.split(",").mapNotNull { it.trim().toLongOrNull() }
+    if (ids.isEmpty()) return fallback
+    val weeks = Math.floorDiv(mondayOf(day) - mondayOf(startDay), 7L)
+    val id = ids[Math.floorMod(weeks, ids.size.toLong()).toInt()]
+    return tariffs.firstOrNull { it.id == id } ?: fallback
+}
 
 fun formatCurrency(amount: Double): String =
     String.format(Locale.getDefault(), "%.2f €", amount)

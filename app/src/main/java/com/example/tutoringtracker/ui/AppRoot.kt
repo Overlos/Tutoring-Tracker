@@ -1,6 +1,8 @@
 package com.example.tutoringtracker.ui
 
 import androidx.annotation.StringRes
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -41,6 +43,7 @@ private val tabs = listOf(
     NavigationTab("settings", R.string.tab_settings, Icons.Default.Settings)
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AppRoot(viewModel: MainViewModel) {
     val navController = rememberNavController()
@@ -76,7 +79,8 @@ fun AppRoot(viewModel: MainViewModel) {
         NavHost(
             navController = navController,
             startDestination = "calendar",
-            modifier = Modifier.padding(paddingValues)
+            // consumeWindowInsets: the inner screens with their own top bar must not add the status bar again.
+            modifier = Modifier.padding(paddingValues).consumeWindowInsets(paddingValues)
         ) {
             composable("calendar") { CalendarScreen(viewModel = viewModel) }
             composable("students") {
@@ -105,10 +109,17 @@ fun AppRoot(viewModel: MainViewModel) {
                 StudentEditScreen(
                     viewModel = viewModel,
                     studentId = backStackEntry.arguments?.getLong("id") ?: 0L,
-                    onDone = { navController.popBackStack() }
+                    onDone = { navController.popBackStack() },
+                    // The profile page of a deleted student no longer exists: go back to the list.
+                    onDeleted = { navController.popBackStack("students", inclusive = false) }
                 )
             }
-            composable("due") { DueScreen(viewModel = viewModel) }
+            composable("due") {
+                DueScreen(viewModel = viewModel, onOpenReports = { navController.navigate("reports") })
+            }
+            composable("reports") {
+                ReportsScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
+            }
             composable("tariffs") { TariffsScreen(viewModel = viewModel) }
             composable("settings") { SettingsScreen(viewModel = viewModel) }
         }

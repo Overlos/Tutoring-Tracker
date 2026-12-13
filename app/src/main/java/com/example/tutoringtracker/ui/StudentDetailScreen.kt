@@ -17,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -48,10 +49,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.tutoringtracker.R
+import com.example.tutoringtracker.data.BalanceCalculator
 import com.example.tutoringtracker.data.Lesson
 import com.example.tutoringtracker.data.LessonStatus
 import com.example.tutoringtracker.data.StudentPackage
 import com.example.tutoringtracker.data.Tariff
+import com.example.tutoringtracker.data.canCover
 import com.example.tutoringtracker.data.endDateTime
 import com.example.tutoringtracker.data.formatCurrency
 import com.example.tutoringtracker.data.formatDateLabel
@@ -73,12 +76,17 @@ fun StudentDetailScreen(
     val allPackages by viewModel.studentPackages.collectAsState()
     val allLessons by viewModel.allLessons.collectAsState()
     val allPayments by viewModel.payments.collectAsState()
+    val families by viewModel.families.collectAsState()
+    val unpaidLessons by viewModel.unpaid.collectAsState()
+    val debits by viewModel.studentDebits.collectAsState()
+    val advances by viewModel.advancePayments.collectAsState()
 
     val activeStudent = allStudents.firstOrNull { it.id == studentId } ?: return
 
     var packageToDelete by remember { mutableStateOf<StudentPackage?>(null) }
 
-    val res = LocalContext.current.resources
+    val context = LocalContext.current
+    val res = context.resources
 
     val familyId = activeStudent.familyId
     val familyStudentIds = if (familyId != null) {
@@ -106,7 +114,7 @@ fun StudentDetailScreen(
 
     // A student (or a family) with a package that still has credit: its lessons are paid by the package,
     // so a list of "upcoming lessons" would only be misleading. It is shown only when no package is in use.
-    val hasActivePackage = sortedPackages.any { it.active }
+    val hasActivePackage = sortedPackages.any { it.active && it.invalidFromEpochDay == null }
 
     // Package -> the lessons it REALLY paid for. This is the allocator's decision (Lesson.packageId),
     // not a guess: scheduled lessons never consume credit, so they can never belong to a package.
@@ -124,6 +132,38 @@ fun StudentDetailScreen(
         .filter { !isUpcoming(it) && (it.packageId == null || it.packageId !in shownPackageIds) }
         .sortedByDescending { it.startDateTime() }
 
+    // What this payer (the student, or the whole family) still owes, as a PDF to send.
+    fun shareStatement() {
+        val balance = BalanceCalculator.compute(
+            students = allStudents,
+            families = families,
+            unpaidLessons = unpaidLessons,
+            creditPaidLessons = allLessons.filter { it.creditApplied > 0.0 },
+            debits = debits,
+            packages = allPackages,
+            advances = advances
+        ).firstOrNull { it.key == BalanceCalculator.scopeKey(familyId, studentId) }
+        val name = if (familyId != null) families.firstOrNull { it.id == familyId }?.name ?: activeStudent.name
+        else activeStudent.name
+
+        val lines = mutableListOf(res.getString(R.string.statement_header, name))
+        balance?.unpaidLessons?.forEach {
+            val who = if (familyStudentIds.size > 1) "${studentNames[it.studentId].orEmpty()} · " else ""
+            lines.add(res.getString(R.string.statement_line, who + formatDateLabel(it.epochDay), formatCurrency(it.remaining())))
+        }
+        balance?.unpaidPackages?.forEach {
+            lines.add(res.getString(R.string.statement_package, it.totalLessons, formatCurrency(it.totalPaid)))
+        }
+        balance?.debits?.forEach {
+            val label = it.note.ifBlank { res.getString(R.string.manual_debit) }
+            lines.add(res.getString(R.string.statement_line, label, formatCurrency(it.amount)))
+        }
+        val credit = balance?.credit ?: 0.0
+        if (credit > 0.0) lines.add(res.getString(R.string.advance_credit_balance, formatCurrency(credit)))
+        lines.add(res.getString(R.string.statement_total, formatCurrency(balance?.net ?: 0.0)))
+        shareStatementPdf(context, name, lines)
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -134,6 +174,9 @@ fun StudentDetailScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = { shareStatement() }) {
+                        Icon(Icons.Default.Share, contentDescription = stringResource(R.string.share_statement))
+                    }
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit_student))
                     }
@@ -146,7 +189,6 @@ fun StudentDetailScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Next lesson: only for students whose lessons are not covered by a package.
             // Next lesson: only for students whose lessons are not covered by a package.
             if (nextUpcomingLesson != null) {
                 item(key = "next-upcoming-top") {
@@ -225,8 +267,11 @@ fun StudentDetailScreen(
                             if (packageStudentsStr.isNotBlank()) {
                                 Text(text = stringResource(R.string.package_students, packageStudentsStr), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
                             }
-                            val statusStr = if (pkg.active) stringResource(R.string.package_active, pkg.usedLessons, pkg.totalLessons, pkg.totalLessons - pkg.usedLessons)
-                            else stringResource(R.string.package_exhausted)
+                            val statusStr = when {
+                                !pkg.active -> stringResource(R.string.package_exhausted)
+                                pkg.invalidFromEpochDay != null -> stringResource(R.string.package_not_valid)
+                                else -> stringResource(R.string.package_active, pkg.usedLessons, pkg.totalLessons, pkg.totalLessons - pkg.usedLessons)
+                            }
                             Text(text = stringResource(R.string.status_line, statusStr), style = MaterialTheme.typography.bodyMedium)
                             if (!pkg.paid) {
                                 Text(text = stringResource(R.string.package_unpaid), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
@@ -242,8 +287,12 @@ fun StudentDetailScreen(
                                         Text(stringResource(R.string.mark_paid))
                                     }
                                 }
-                                OutlinedButton(onClick = { viewModel.savePackage(pkg.copy(active = !pkg.active)) }) {
-                                    Text(if (pkg.active) stringResource(R.string.package_invalidate) else stringResource(R.string.package_reactivate))
+                                // A used-up package has nothing left to invalidate.
+                                if (pkg.active || pkg.invalidFromEpochDay != null) {
+                                    val valid = pkg.invalidFromEpochDay == null
+                                    OutlinedButton(onClick = { viewModel.setPackageInvalid(pkg, valid) }) {
+                                        Text(stringResource(if (valid) R.string.package_invalidate else R.string.package_reactivate))
+                                    }
                                 }
                             }
 
@@ -411,8 +460,11 @@ fun LessonRowItem(
                             viewModel.openLessonId.value = lesson.id
                         }
                     )
-                    val isHeldOrEnded = lesson.status != LessonStatus.SCHEDULED
-                    if (isHeldOrEnded) {
+                    // Packages that can really pay this lesson: otherwise choosing one would do nothing.
+                    val choices = packages.filter {
+                        it.id != lesson.packageId && it.usedLessons < it.totalLessons && it.canCover(lesson.epochDay)
+                    }
+                    if (isHeld || needsConfirm) {
                         if (coveredByPackage) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.remove_from_package)) },
@@ -422,7 +474,7 @@ fun LessonRowItem(
                                 }
                             )
                         }
-                        if (packages.isNotEmpty()) {
+                        if (choices.isNotEmpty()) {
                             DropdownMenuItem(
                                 text = { Text(stringResource(R.string.assign_to_package)) },
                                 onClick = {
@@ -481,7 +533,9 @@ fun LessonRowItem(
 
     if (showPackageSelector) {
         PackageSelectorDialog(
-            packages = packages,
+            packages = packages.filter {
+                it.id != lesson.packageId && it.usedLessons < it.totalLessons && it.canCover(lesson.epochDay)
+            },
             tariffs = tariffs,
             onDismiss = { showPackageSelector = false },
             onSelect = { pkgId ->

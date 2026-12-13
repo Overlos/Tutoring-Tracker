@@ -44,7 +44,6 @@ import androidx.compose.ui.unit.dp
 import com.example.tutoringtracker.R
 import com.example.tutoringtracker.data.AdvancePayment
 import com.example.tutoringtracker.data.BalanceCalculator
-import com.example.tutoringtracker.data.LessonStatus
 import com.example.tutoringtracker.data.PaymentLog
 import com.example.tutoringtracker.data.RateType
 import com.example.tutoringtracker.data.Student
@@ -57,7 +56,7 @@ import com.example.tutoringtracker.data.remaining
 import java.time.LocalDate
 
 @Composable
-fun DueScreen(viewModel: MainViewModel) {
+fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
     val unpaidLessons by viewModel.unpaid.collectAsState()
     val pendingLessons by viewModel.pending.collectAsState()
     val students by viewModel.students.collectAsState()
@@ -77,6 +76,8 @@ fun DueScreen(viewModel: MainViewModel) {
     var showHistoryDialog by remember { mutableStateOf(false) }
     var packageToDelete by remember { mutableStateOf<StudentPackage?>(null) }
     var paymentToDelete by remember { mutableStateOf<PaymentLog?>(null) }
+    // The payer ("s_<id>" or "f_<id>") whose lessons are about to be marked paid all at once.
+    var markAllTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val resources = LocalContext.current.resources
     val studentsMap = students.associateBy { it.id }
@@ -156,14 +157,15 @@ fun DueScreen(viewModel: MainViewModel) {
                             Text(stringResource(R.string.payment_history))
                         }
                     }
+                    TextButton(onClick = onOpenReports) {
+                        Text(stringResource(R.string.reports_title))
+                    }
                 }
             }
         }
 
-        val today = LocalDate.now().toEpochDay()
-
-        // Unpaid Packages
-        val unpaidPkgs = studentPackages.filter { !it.paid && it.epochDay <= today }
+        // Unpaid Packages: every one that is counted in the total above.
+        val unpaidPkgs = studentPackages.filter { !it.paid }
         if (unpaidPkgs.isNotEmpty()) {
             item(key = "unpaid-packages-title") {
                 Text(
@@ -193,7 +195,7 @@ fun DueScreen(viewModel: MainViewModel) {
         }
 
         // Active Paid Packages / Credits
-        val activePkgs = studentPackages.filter { it.active && it.paid && it.epochDay <= today }
+        val activePkgs = studentPackages.filter { it.active && it.paid && it.invalidFromEpochDay == null }
         if (activePkgs.isNotEmpty()) {
             item(key = "packages-title") {
                 Text(
@@ -288,13 +290,7 @@ fun DueScreen(viewModel: MainViewModel) {
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
-                    TextButton(onClick = {
-                        if (isFamily) {
-                            viewModel.markAllFamilyPaid(id)
-                        } else {
-                            viewModel.markAllPaid(id)
-                        }
-                    }) {
+                    TextButton(onClick = { markAllTarget = groupKey to groupName }) {
                         Text(text = stringResource(R.string.mark_all_paid))
                     }
                 }
@@ -326,18 +322,8 @@ fun DueScreen(viewModel: MainViewModel) {
                 viewModel.saveAdvancePayment(payment)
                 showPaymentDialog = false
             },
-            onSaveAdHoc = { studentId, amount, isPaid ->
-                viewModel.createAdHocLesson(
-                    studentId = studentId,
-                    epochDay = LocalDate.now().toEpochDay(),
-                    startMinutes = 16 * 60,
-                    durationMinutes = 60,
-                    rateAmount = amount,
-                    rateType = RateType.PER_LESSON,
-                    tariffId = null,
-                    status = LessonStatus.DONE,
-                    paid = isPaid
-                )
+            onSaveAdHoc = { debit ->
+                viewModel.saveDebit(debit)
                 showPaymentDialog = false
             }
         )
@@ -403,6 +389,18 @@ fun DueScreen(viewModel: MainViewModel) {
             confirmButton = {
                 TextButton(onClick = { showHistoryDialog = false }) { Text(stringResource(R.string.close)) }
             }
+        )
+    }
+
+    markAllTarget?.let { (groupKey, groupName) ->
+        val id = groupKey.substring(2).toLongOrNull() ?: 0L
+        ConfirmDialog(
+            message = stringResource(R.string.confirm_mark_all_paid, groupName),
+            confirmLabel = stringResource(R.string.mark_all_paid),
+            onConfirm = {
+                if (groupKey.startsWith("f_")) viewModel.markAllFamilyPaid(id) else viewModel.markAllPaid(id)
+            },
+            onDismiss = { markAllTarget = null }
         )
     }
 
@@ -637,7 +635,7 @@ private fun UnifiedPaymentDialog(
     students: List<Student>,
     onDismiss: () -> Unit,
     onSaveAdvance: (AdvancePayment) -> Unit,
-    onSaveAdHoc: (Long, Double, Boolean) -> Unit
+    onSaveAdHoc: (StudentDebit) -> Unit
 ) {
     var selectedStudentId by remember { mutableStateOf(students.firstOrNull()?.id ?: 0L) }
     var isAdvanceCredit by remember { mutableStateOf(true) }
@@ -648,6 +646,7 @@ private fun UnifiedPaymentDialog(
 
     val parsedAmount = amountText.replace(',', '.').toDoubleOrNull()
     val selectedStudentName = students.firstOrNull { it.id == selectedStudentId }?.name ?: stringResource(R.string.select_student)
+    val chargeName = stringResource(R.string.adhoc_charge)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -721,7 +720,16 @@ private fun UnifiedPaymentDialog(
                             )
                         )
                     } else {
-                        onSaveAdHoc(selectedStudentId, amt, isPaid)
+                        // A one-off charge is money owed, not a lesson that took place.
+                        onSaveAdHoc(
+                            StudentDebit(
+                                studentId = selectedStudentId,
+                                amount = amt,
+                                epochDay = LocalDate.now().toEpochDay(),
+                                note = note.trim().ifBlank { chargeName },
+                                paid = isPaid
+                            )
+                        )
                     }
                 }
             ) { Text(stringResource(R.string.save)) }

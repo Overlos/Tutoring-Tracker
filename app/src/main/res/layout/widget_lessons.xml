@@ -33,5 +33,5 @@
         android:textSize="13sp"
         android:lineSpacingExtra="3dp"
         android:ellipsize="end"
-        android:maxLines="10" />
+        android:maxLines="14" />
 </LinearLayout>

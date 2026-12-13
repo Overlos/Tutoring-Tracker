@@ -214,6 +214,7 @@
     <string name="pay_adhoc_tariff">Lezione extra: %1$s</string>
     <string name="pay_package_paid">Pacchetto pagato (%1$s)</string>
     <string name="pay_lesson">Pagamento lezione</string>
+    <string name="pay_overpayment">Credito da pagamento in eccesso</string>
     <string name="pay_family_lesson">Pagamento lezioni famiglia</string>
 
     <!-- Conferme / comuni -->
@@ -221,8 +222,10 @@
     <string name="close">Chiudi</string>
     <string name="confirm_delete_package">Eliminare questo pacchetto? Se era pagato, le sue lezioni restano saldate e il pagamento resta nello storico; altrimenti le sue lezioni tornano da incassare.</string>
     <string name="confirm_delete_payment">Eliminare questo pagamento dallo storico? Le entrate cambiano, ma le lezioni che aveva saldato restano segnate come pagate.</string>
+    <string name="confirm_mark_all_paid">Segnare come pagate tutte le lezioni non pagate di %1$s?</string>
+    <string name="confirm_delete_tariff">Eliminare la tariffa \'%1$s\'? I cicli che la usano passano alla prima tariffa.</string>
     <string name="confirm_delete_student">Eliminare lo studente con tutte le lezioni, i pagamenti e i pacchetti? Non si può annullare.</string>
-    <string name="confirm_delete_lesson">Eliminare questa lezione?</string>
+    <string name="confirm_delete_lesson">Eliminare questa lezione? Anche il pagamento registrato per la lezione viene tolto dagli incassi.</string>
 
     <!-- Incassi -->
     <string name="siblings_suffix">(Fratelli)</string>
@@ -324,8 +327,8 @@
     <string name="package_billing_status_title">Stato Pacchetto e Fatturazione</string>
     <string name="covered_by_package_label">Coperto da Pacchetto: %1$s</string>
     <string name="package_lessons_progress">%1$d / %2$d lezioni utilizzate (%3$d rimanenti)</string>
-    <string name="purchasing_new_package_title">🛒 Acquisto Nuovo Pacchetto</string>
-    <string name="purchasing_new_package_desc">Questa lezione avvia e addebita un nuovo pacchetto di %1$d lezioni.</string>
+    <string name="purchasing_new_package_title">📦 Tariffa a pacchetto</string>
+    <string name="purchasing_new_package_desc">Per avviare un nuovo pacchetto di %1$d lezioni, spunta Pagata e Intero pacchetto. Solo Pagata registra soltanto questa lezione.</string>
     <string name="available_packages_title">📦 Pacchetti Attivi Disponibili</string>
     <string name="deduct_from_this_package">Scala 1 credito</string>
     <string name="individual_lesson_title">👤 Lezione Singola / Individuale</string>

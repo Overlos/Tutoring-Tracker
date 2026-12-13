@@ -62,17 +62,21 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.tutoringtracker.R
+import com.example.tutoringtracker.data.Family
 import com.example.tutoringtracker.data.Lesson
 import com.example.tutoringtracker.data.LessonStatus
 import com.example.tutoringtracker.data.RateType
 import com.example.tutoringtracker.data.Student
 import com.example.tutoringtracker.data.StudentPackage
 import com.example.tutoringtracker.data.Tariff
+import com.example.tutoringtracker.data.canCover
 import com.example.tutoringtracker.data.computeAmount
+import com.example.tutoringtracker.data.defaultTariffFor
 import com.example.tutoringtracker.data.endDateTime
 import com.example.tutoringtracker.data.formatCurrency
 import com.example.tutoringtracker.data.formatDateLabel
 import com.example.tutoringtracker.data.formatTime
+import com.example.tutoringtracker.data.remaining
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -89,6 +93,7 @@ fun CalendarScreen(viewModel: MainViewModel) {
     val lessons by viewModel.calendarLessons.collectAsState()
     val students by viewModel.students.collectAsState()
     val tariffs by viewModel.tariffs.collectAsState()
+    val families by viewModel.families.collectAsState()
 
     var viewMode by remember { mutableStateOf(CalendarViewMode.MONTH) }
     var showAddLessonDialog by remember { mutableStateOf(false) }
@@ -257,7 +262,7 @@ fun CalendarScreen(viewModel: MainViewModel) {
                     Card(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { viewModel.selectedDay.value = day },
+                            .clickable { viewModel.selectDay(day) },
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -306,6 +311,7 @@ fun CalendarScreen(viewModel: MainViewModel) {
     if (showAddLessonDialog) {
         AddLessonDialog(
             students = students,
+            families = families,
             tariffs = tariffs,
             defaultDate = selectedDate,
             onDismiss = { showAddLessonDialog = false },
@@ -320,14 +326,21 @@ fun CalendarScreen(viewModel: MainViewModel) {
 @Composable
 private fun AddLessonDialog(
     students: List<Student>,
+    families: List<Family>,
     tariffs: List<Tariff>,
     defaultDate: LocalDate,
     onDismiss: () -> Unit,
     onSave: (Long, Long, Int, Int, Double, RateType, Long?, LessonStatus, Boolean, Boolean, Double?) -> Unit
 ) {
+    // The tariff proposed is the one the student's cycle gives for this date.
+    fun usualTariff(studentId: Long): Tariff? =
+        students.firstOrNull { it.id == studentId }?.let {
+            defaultTariffFor(it, defaultDate.toEpochDay(), tariffs, families.associateBy { f -> f.id })
+        } ?: tariffs.minByOrNull { it.id }
+
     var selectedStudentId by remember { mutableStateOf(students.firstOrNull()?.id ?: 0L) }
-    var selectedTariffId by remember { mutableStateOf(tariffs.firstOrNull()?.id) }
-    var customAmountText by remember { mutableStateOf(tariffs.firstOrNull()?.amount?.toString() ?: "") }
+    var selectedTariffId by remember { mutableStateOf(usualTariff(selectedStudentId)?.id) }
+    var customAmountText by remember { mutableStateOf(usualTariff(selectedStudentId)?.amount?.toString() ?: "") }
     var startMinutes by remember { mutableStateOf(16 * 60) }
     var durationMinutesText by remember { mutableStateOf("60") }
     var isPaid by remember { mutableStateOf(false) }
@@ -362,7 +375,14 @@ private fun AddLessonDialog(
                         students.forEach { student ->
                             DropdownMenuItem(
                                 text = { Text(student.name) },
-                                onClick = { selectedStudentId = student.id; showStudentMenu = false }
+                                onClick = {
+                                    selectedStudentId = student.id
+                                    usualTariff(student.id)?.let {
+                                        selectedTariffId = it.id
+                                        customAmountText = it.amount.toString()
+                                    }
+                                    showStudentMenu = false
+                                }
                             )
                         }
                     }
@@ -416,8 +436,9 @@ private fun AddLessonDialog(
                         Checkbox(checked = isPaid, onCheckedChange = { isPaid = it })
                         Text(stringResource(R.string.paid))
                     }
-                    val currentRateType = selectedTariff?.type ?: RateType.PER_HOUR
-                    if (isPaid && currentRateType != RateType.PACKAGE) {
+                    // A hand-typed amount is a single charge even when a package tariff is selected.
+                    val isPackagePrice = selectedTariff?.type == RateType.PACKAGE && parsedAmount == selectedTariff.amount
+                    if (isPaid && !isPackagePrice) {
                         OutlinedTextField(
                             value = receivedAmountAddText,
                             onValueChange = { receivedAmountAddText = it },
@@ -432,7 +453,7 @@ private fun AddLessonDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = selectedStudentId != 0L && parsedAmount != null && durationMin > 0,
+                enabled = selectedStudentId != 0L && parsedAmount != null && parsedAmount >= 0 && durationMin > 0,
                 onClick = {
                     val received = receivedAmountAddText.replace(',', '.').toDoubleOrNull()
                     onSave(
@@ -504,9 +525,11 @@ fun LessonRow(lesson: Lesson, studentName: String, showDate: Boolean = true, onC
         LessonStatus.SCHEDULED ->
             if (lesson.endDateTime().isBefore(LocalDateTime.now())) stringResource(R.string.status_to_confirm) to colorScheme.tertiary
             else stringResource(R.string.status_scheduled, formatCurrency(lesson.amountDue)) to colorScheme.primary
-        LessonStatus.DONE ->
-            if (lesson.paid) stringResource(R.string.status_paid, formatCurrency(lesson.amountDue)) to Color(0xFF2E7D32)
-            else stringResource(R.string.status_not_paid, formatCurrency(lesson.amountDue)) to colorScheme.error
+        LessonStatus.DONE -> when {
+            lesson.paid -> stringResource(R.string.status_paid, formatCurrency(lesson.amountDue)) to Color(0xFF2E7D32)
+            lesson.amountPaid > 0.0 -> stringResource(R.string.status_partial, formatCurrency(lesson.remaining())) to colorScheme.error
+            else -> stringResource(R.string.status_not_paid, formatCurrency(lesson.amountDue)) to colorScheme.error
+        }
         LessonStatus.SKIPPED -> stringResource(R.string.status_skipped) to colorScheme.outline
     }
     val timeLabel = "${formatTime(lesson.startMinutes)}–${formatTime(lesson.startMinutes + lesson.durationMinutes)}"
@@ -540,8 +563,11 @@ fun LessonDialogHost(viewModel: MainViewModel) {
     val studentName = student?.name ?: "?"
     val familyId = student?.familyId
 
+    val tookPlace = activeLesson.status == LessonStatus.DONE ||
+        (activeLesson.status == LessonStatus.SCHEDULED && activeLesson.endDateTime().isBefore(LocalDateTime.now()))
     val activePackages = studentPackages.filter { pkg ->
-        pkg.active && (pkg.studentId == activeLesson.studentId || (familyId != null && pkg.familyId == familyId))
+        tookPlace && pkg.canCover(activeLesson.epochDay) && pkg.usedLessons < pkg.totalLessons &&
+            (pkg.studentId == activeLesson.studentId || (familyId != null && pkg.familyId == familyId))
     }
     val studentPkgs = studentPackages.filter { pkg ->
         pkg.studentId == activeLesson.studentId || (familyId != null && pkg.familyId == familyId)
@@ -585,18 +611,23 @@ fun LessonDialog(
     onSaveTariff: (Tariff, (Long) -> Unit) -> Unit = { _, _ -> },
     onAssignToPackage: (Long?) -> Unit = {}
 ) {
-    var mode by remember(lesson.id) {
+    // The state is rebuilt when the lesson moves in or out of a package while the dialog is open.
+    var mode by remember(lesson.id, lesson.packageId) {
         mutableStateOf(
             if (lesson.status == LessonStatus.SCHEDULED && lesson.endDateTime().isBefore(LocalDateTime.now()))
                 LessonStatus.DONE else lesson.status
         )
     }
     val isSkipped = mode == LessonStatus.SKIPPED
-    var tariffId by remember(lesson.id) { mutableStateOf(lesson.tariffId) }
-    var isCustom by remember(lesson.id) { mutableStateOf(lesson.tariffId == null) }
-    var customRateText by remember(lesson.id) { mutableStateOf(if (lesson.rateType == RateType.PACKAGE) "" else lesson.rateAmount.toString()) }
-    var customRateType by remember(lesson.id) { mutableStateOf(if (lesson.rateType == RateType.PACKAGE) RateType.PER_HOUR else lesson.rateType) }
-    var isPaid by remember(lesson.id) { mutableStateOf(lesson.paid) }
+    var tariffId by remember(lesson.id, lesson.packageId) { mutableStateOf(lesson.tariffId) }
+    var isCustom by remember(lesson.id, lesson.packageId) { mutableStateOf(lesson.tariffId == null) }
+    var customRateText by remember(lesson.id, lesson.packageId) {
+        mutableStateOf((if (lesson.rateType == RateType.PACKAGE) lesson.amountDue else lesson.rateAmount).toString())
+    }
+    var customRateType by remember(lesson.id, lesson.packageId) {
+        mutableStateOf(if (lesson.rateType == RateType.PACKAGE) RateType.PER_LESSON else lesson.rateType)
+    }
+    var isPaid by remember(lesson.id, lesson.packageId) { mutableStateOf(lesson.paid) }
     var showDeleteConfirm by remember(lesson.id) { mutableStateOf(false) }
     var payEntirePackage by remember(lesson.id) { mutableStateOf(false) }
     var receivedAmountText by remember(lesson.id) { mutableStateOf("") }
@@ -606,10 +637,34 @@ fun LessonDialog(
 
     val selectedTariff = tariffs.firstOrNull { it.id == tariffId }
     val useCustomRate = isCustom || selectedTariff == null
-    val rateAmount = if (useCustomRate) customRateText.replace(',', '.').toDoubleOrNull() ?: 0.0 else selectedTariff!!.amount
-    val rateType = if (useCustomRate) customRateType else selectedTariff!!.type
+    // An untouched price stays exactly as billed, even if the tariff was changed or deleted since. A deleted
+    // tariff leaves the lesson on "custom": saving it untouched must not turn a package lesson into a cash one.
+    val keepsPrice = if (useCustomRate) {
+        // No tariff, or one that no longer exists (deleting a tariff leaves its id on the lessons).
+        tariffs.none { it.id == lesson.tariffId } &&
+            customRateText == (if (lesson.rateType == RateType.PACKAGE) lesson.amountDue else lesson.rateAmount).toString() &&
+            customRateType == (if (lesson.rateType == RateType.PACKAGE) RateType.PER_LESSON else lesson.rateType)
+    } else {
+        tariffId == lesson.tariffId
+    }
+    val customAmount = customRateText.replace(',', '.').toDoubleOrNull()
+    val rateAmount = when {
+        keepsPrice -> lesson.rateAmount
+        useCustomRate -> customAmount ?: 0.0
+        else -> selectedTariff!!.amount
+    }
+    val rateType = when {
+        keepsPrice -> lesson.rateType
+        useCustomRate -> customRateType
+        else -> selectedTariff!!.type
+    }
+    val validAmount = isSkipped || keepsPrice || !useCustomRate || (customAmount != null && customAmount >= 0)
     // Same formula as the repository (it uses the tariff's own lesson count for packages), so the shown total is what gets saved.
-    val totalAmount = if (isSkipped) 0.0 else computeAmount(rateAmount, rateType, lesson.durationMinutes, selectedTariff?.packageLessons ?: 4)
+    val totalAmount = when {
+        isSkipped -> 0.0
+        keepsPrice && lesson.status != LessonStatus.SKIPPED -> lesson.amountDue
+        else -> computeAmount(rateAmount, rateType, lesson.durationMinutes, selectedTariff?.packageLessons ?: 4)
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -744,8 +799,13 @@ fun LessonDialog(
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                                 val pkgLessons = selectedTariff?.packageLessons ?: 4
+                                // Only a package bought on or before the lesson date is used automatically.
+                                val autoDeducts = packages.any {
+                                    it.canCover(lesson.epochDay) && it.epochDay <= lesson.epochDay && it.usedLessons < it.totalLessons
+                                }
                                 Text(
-                                    text = stringResource(R.string.purchasing_new_package_desc, pkgLessons),
+                                    text = if (autoDeducts) stringResource(R.string.package_auto_deduct_note)
+                                    else stringResource(R.string.purchasing_new_package_desc, pkgLessons),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
@@ -820,12 +880,12 @@ fun LessonDialog(
                             Text(text = stringResource(R.string.paid))
                         }
                         val isPackageTariff = rateType == RateType.PACKAGE || selectedTariff?.type == RateType.PACKAGE
-                        if (isPaid && isPackageTariff) {
+                        if (isPaid && isPackageTariff && coveringPackage?.paid != true) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Checkbox(checked = payEntirePackage, onCheckedChange = { payEntirePackage = it })
                                 Text(text = stringResource(R.string.entire_package))
                             }
-                        } else if (isPaid) {
+                        } else if (isPaid && !isPackageTariff) {
                             OutlinedTextField(
                                 value = receivedAmountText,
                                 onValueChange = { receivedAmountText = it },
@@ -842,16 +902,23 @@ fun LessonDialog(
                     text = stringResource(if (mode == LessonStatus.DONE && isPaid) R.string.total_due_paid else R.string.total_due_line, formatCurrency(totalAmount)),
                     style = MaterialTheme.typography.titleMedium
                 )
+                if (!lesson.paid && lesson.amountPaid > 0.0) {
+                    Text(
+                        text = stringResource(R.string.status_partial, formatCurrency(lesson.remaining())),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
+            TextButton(enabled = validAmount, onClick = {
                 val received = receivedAmountText.replace(',', '.').toDoubleOrNull()
                 onSave(
                     mode,
                     rateAmount,
                     rateType,
-                    if (useCustomRate) null else tariffId,
+                    if (keepsPrice) lesson.tariffId else if (useCustomRate) null else tariffId,
                     isPaid && mode == LessonStatus.DONE,
                     payEntirePackage,
                     received

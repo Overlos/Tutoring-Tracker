@@ -193,6 +193,19 @@ interface AppDao {
     @Query("DELETE FROM WeeklySlot")
     suspend fun deleteAllSlots()
 
+    // ----- Deleted slot lessons -----
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDeletedSlot(row: DeletedSlotLesson): Long
+
+    @Query("SELECT * FROM DeletedSlotLesson")
+    suspend fun deletedSlotsNow(): List<DeletedSlotLesson>
+
+    @Query("DELETE FROM DeletedSlotLesson WHERE studentId = :studentId")
+    suspend fun deleteDeletedSlotsOf(studentId: Long)
+
+    @Query("DELETE FROM DeletedSlotLesson")
+    suspend fun deleteAllDeletedSlots()
+
     // ----- Lessons -----
     @Query("SELECT * FROM Lesson WHERE epochDay BETWEEN :from AND :to ORDER BY epochDay, startMinutes")
     fun lessonsBetween(from: Long, to: Long): Flow<List<Lesson>>
@@ -247,6 +260,7 @@ interface AppDao {
 
     @Query(
         "DELETE FROM Lesson WHERE studentId = :studentId AND status = 'SCHEDULED' AND slotId IS NOT NULL " +
+            "AND priceLocked = 0 " +
             "AND (epochDay > :today OR (epochDay = :today AND startMinutes > :nowMin))"
     )
     suspend fun deleteFutureScheduled(studentId: Long, today: Long, nowMin: Int)

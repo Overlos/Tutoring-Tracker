@@ -2,10 +2,12 @@ package com.example.tutoringtracker.data
 
 /**
  * Lessons a package may ever touch: not skipped, billed with a regular tariff (custom / ad-hoc prices
- * have tariffId == null and are never rewritten), and with no money received yet (cash or credit: amountPaid is written whenever a lesson is settled).
+ * have tariffId == null and are never rewritten), with no money received yet (cash or credit), and not
+ * already marked paid outside a package.
  */
 fun Lesson.packageEligible(): Boolean =
-    status != LessonStatus.SKIPPED && tariffId != null && amountPaid <= 0.0 && creditApplied <= 0.0
+    status != LessonStatus.SKIPPED && tariffId != null && amountPaid <= 0.0 && creditApplied <= 0.0 &&
+        !(paid && packageId == null)
 
 /**
  * Decides which package pays for which lesson. Pure function: no database, easy to unit-test.
@@ -17,7 +19,9 @@ fun Lesson.packageEligible(): Boolean =
  *    They can therefore never steal a credit from a held lesson that comes later in time;
  *  - packages are used FIFO (purchase / cycle-start date, then id);
  *  - a package belongs to its student, or is a shared pool for every sibling of its family;
- *  - a lesson can only use a package that existed on the lesson date and was not invalidated before it.
+ *  - automatically, a lesson can only use a package that existed on the lesson date; an assignment that
+ *    is already stored (also one made by hand for an earlier lesson) is kept;
+ *  - no lesson can use a package from the day it was invalidated.
  */
 object PackageAllocator {
 
@@ -55,7 +59,6 @@ object PackageAllocator {
                 val pkg = orderedPackages.firstOrNull { it.id == preAssignedPkgId }
                 val familyId = familyOfStudent[lesson.studentId]
                 val isValid = pkg != null &&
-                    lesson.epochDay >= pkg.epochDay &&
                     (pkg.invalidFromEpochDay == null || lesson.epochDay < pkg.invalidFromEpochDay) &&
                     (pkg.studentId == lesson.studentId || (familyId != null && pkg.familyId == familyId))
 

@@ -214,6 +214,7 @@
     <string name="pay_adhoc_tariff">Ad-hoc lesson: %1$s</string>
     <string name="pay_package_paid">Package paid (%1$s)</string>
     <string name="pay_lesson">Lesson payment</string>
+    <string name="pay_overpayment">Lesson overpayment credit</string>
     <string name="pay_family_lesson">Family lesson payment</string>
 
     <!-- Confirmations / common -->
@@ -221,8 +222,10 @@
     <string name="close">Close</string>
     <string name="confirm_delete_package">Delete this package? If it was paid, its lessons stay settled and the payment stays in the history; if not, its lessons go back to being due.</string>
     <string name="confirm_delete_payment">Delete this payment from the history? Income totals change, but the lessons it settled stay marked as paid.</string>
+    <string name="confirm_mark_all_paid">Mark all unpaid lessons of %1$s as paid?</string>
+    <string name="confirm_delete_tariff">Delete the tariff \'%1$s\'? Cycles that use it fall back to your first tariff.</string>
     <string name="confirm_delete_student">Delete this student with all lessons, payments and packages? This cannot be undone.</string>
-    <string name="confirm_delete_lesson">Delete this lesson?</string>
+    <string name="confirm_delete_lesson">Delete this lesson? Any payment recorded for it is also removed from your income.</string>
 
     <!-- Due -->
     <string name="siblings_suffix">(Siblings)</string>
@@ -324,8 +327,8 @@
     <string name="package_billing_status_title">Package &amp; Billing Status</string>
     <string name="covered_by_package_label">Covered by Package: %1$s</string>
     <string name="package_lessons_progress">%1$d / %2$d lessons used (%3$d remaining)</string>
-    <string name="purchasing_new_package_title">🛒 Purchasing New Package</string>
-    <string name="purchasing_new_package_desc">This lesson initiates and charges for a new %1$d-lesson package.</string>
+    <string name="purchasing_new_package_title">📦 Package tariff</string>
+    <string name="purchasing_new_package_desc">To start a new %1$d-lesson package, tick Paid and Entire package. Paid alone records only this lesson.</string>
     <string name="available_packages_title">📦 Available Active Packages</string>
     <string name="deduct_from_this_package">Deduct 1 credit</string>
     <string name="individual_lesson_title">👤 Individual Standalone Lesson</string>

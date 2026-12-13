@@ -2,6 +2,7 @@ package com.example.tutoringtracker.data
 
 import android.content.Context
 import androidx.room.withTransaction
+import com.example.tutoringtracker.R
 import com.example.tutoringtracker.notif.NotificationHelper
 import com.example.tutoringtracker.widget.LessonWidgetProvider
 import kotlinx.coroutines.flow.Flow
@@ -27,7 +28,12 @@ class Repository(private val context: Context) {
     val holidays = dao.allHolidays()
     val studentDebits = dao.allDebits()
     val payments = dao.allPayments()
-    val studentPackages: Flow<List<StudentPackage>> = dao.allPackages().map { limitFuturePackages(it) }
+    /** Every package (including unpaid ones dated in the future), the ones with credit left first. */
+    val studentPackages: Flow<List<StudentPackage>> = dao.allPackages().map { list ->
+        list.sortedWith(
+            compareByDescending<StudentPackage> { it.active }.thenByDescending { it.epochDay }.thenByDescending { it.id }
+        )
+    }
     val allLessons = dao.allLessons()
 
     companion object {
@@ -42,7 +48,8 @@ class Repository(private val context: Context) {
         /** Never generate history further back than this (protects against a cycle start of 1970). */
         private const val MAX_PAST_DAYS = 730L
 
-        private const val ADVANCE_DESC = "Advance Payment / Credit"
+        /** Descriptions written by earlier versions, still needed to match an advance with its income entry. */
+        private const val LEGACY_ADVANCE_DESC = "Advance Payment / Credit"
     }
 
     /** Mutex + ONE database transaction: a crash in the middle can no longer leave a half-saved state. */
@@ -59,26 +66,34 @@ class Repository(private val context: Context) {
         dao.insertPayment(if (p.studentName.isBlank()) p.copy(studentName = dao.student(p.studentId)?.name ?: "") else p)
     }
 
+    /** The money actually received for this lesson itself (advance credit was counted when it arrived). */
+    private fun cashOf(lesson: Lesson): Double =
+        if (lesson.status == LessonStatus.DONE && lesson.packageId == null)
+            round2((lesson.amountPaid - lesson.creditApplied).coerceAtLeast(0.0))
+        else 0.0
+
     /**
-     * Makes the income log match the lesson: exactly one entry (its cash share) while the lesson is held, paid in
-     * cash and not covered by a package; none otherwise. Paid -> unpaid -> paid therefore never logs twice, and
-     * reverting a lesson to scheduled / skipped takes its income back out. An unchanged entry keeps its date.
+     * Makes the income log match the lesson. More money than logged: only the difference is added, dated
+     * today, so earlier instalments keep their date. Less money (a correction or a revert): the lesson's
+     * entries are rewritten.
      */
     private suspend fun syncLessonPayment(lessonId: Long, description: String) {
         val lesson = dao.lesson(lessonId) ?: return
         val existing = dao.paymentsOfLesson(lessonId)
-        val cash = if (lesson.status == LessonStatus.DONE && lesson.paid && lesson.packageId == null)
-            round2(lesson.amountDue - lesson.creditApplied) else 0.0
-        if (round2(existing.sumOf { it.amount }) == cash) return
-        existing.forEach { dao.deletePayment(it) }
-        if (cash > 0.0) {
-            val student = dao.student(lesson.studentId)
-            logPayment(
-                PaymentLog(
-                    studentId = lesson.studentId, familyId = student?.familyId, amount = cash,
-                    epochDay = today(), description = description, lessonId = lessonId
-                )
-            )
+        val cash = cashOf(lesson)
+        val logged = round2(existing.sumOf { it.amount })
+        if (logged == cash) return
+
+        val familyId = dao.student(lesson.studentId)?.familyId
+        fun entry(amount: Double, day: Long) = PaymentLog(
+            studentId = lesson.studentId, familyId = familyId, amount = amount,
+            epochDay = day, description = description, lessonId = lessonId
+        )
+        if (cash > logged) {
+            logPayment(entry(round2(cash - logged), today()))
+        } else {
+            existing.forEach { dao.deletePayment(it) }
+            if (cash > 0.0) logPayment(entry(cash, existing.maxOf { it.epochDay }))
         }
     }
 
@@ -152,29 +167,37 @@ class Repository(private val context: Context) {
 
     suspend fun saveAdvancePayment(payment: AdvancePayment) {
         exclusive {
-            dao.upsertAdvancePayment(payment)
-            val student = dao.student(payment.studentId)
-            logPayment(
-                PaymentLog(
-                    studentId = payment.studentId,
-                    familyId = student?.familyId,
-                    amount = payment.amount,
-                    epochDay = payment.epochDay,
-                    description = payment.note.ifBlank { ADVANCE_DESC }
-                )
-            )
+            recordAdvance(payment)
             reconcilePackages() // also puts the new credit to work on unpaid lessons
         }
     }
+
+    /** Stores an advance together with its income entry (same amount, day and text, so they can be matched). */
+    private suspend fun recordAdvance(payment: AdvancePayment) {
+        dao.upsertAdvancePayment(payment)
+        val student = dao.student(payment.studentId)
+        logPayment(
+            PaymentLog(
+                studentId = payment.studentId,
+                familyId = student?.familyId,
+                amount = payment.amount,
+                epochDay = payment.epochDay,
+                description = payment.note.ifBlank { context.getString(R.string.pay_advance) }
+            )
+        )
+    }
+
+    private fun isIncomeOf(log: PaymentLog, advance: AdvancePayment): Boolean =
+        log.studentId == advance.studentId && log.amount == advance.amount && log.epochDay == advance.epochDay &&
+            if (advance.note.isBlank())
+                log.description == context.getString(R.string.pay_advance) || log.description == LEGACY_ADVANCE_DESC
+            else log.description == advance.note
 
     suspend fun deleteAdvancePayment(payment: AdvancePayment) {
         exclusive {
             dao.deleteAdvancePayment(payment)
             // The matching income entry goes away with it.
-            dao.paymentsOf(payment.studentId).firstOrNull {
-                it.amount == payment.amount && it.epochDay == payment.epochDay &&
-                    it.description == payment.note.ifBlank { ADVANCE_DESC }
-            }?.let { dao.deletePayment(it) }
+            dao.paymentsOf(payment.studentId).firstOrNull { isIncomeOf(it, payment) }?.let { dao.deletePayment(it) }
             reconcilePackages()
         }
     }
@@ -194,7 +217,7 @@ class Repository(private val context: Context) {
                         familyId = student?.familyId,
                         amount = debit.amount,
                         epochDay = today(),
-                        description = debit.note.ifBlank { "Debit Settlement" }
+                        description = debit.note.ifBlank { context.getString(R.string.pay_debit_settlement) }
                     )
                 )
             }
@@ -217,7 +240,7 @@ class Repository(private val context: Context) {
                         familyId = student?.familyId,
                         amount = debit.amount,
                         epochDay = today(),
-                        description = debit.note.ifBlank { "Debit Settlement" }
+                        description = debit.note.ifBlank { context.getString(R.string.pay_debit_settlement) }
                     )
                 )
             }
@@ -226,8 +249,8 @@ class Repository(private val context: Context) {
 
     // ---------------- Student Packages ----------------
 
-    private suspend fun insertPackage(pkg: StudentPackage) {
-        dao.upsertPackage(pkg.copy(usedLessons = 0, active = true))
+    private suspend fun insertPackage(pkg: StudentPackage, paidOn: Long = minOf(pkg.epochDay, today())): Long {
+        val rowId = dao.upsertPackage(pkg.copy(usedLessons = 0, active = true))
         if (pkg.paid && pkg.totalPaid > 0.0) {
             val student = dao.student(pkg.studentId)
             logPayment(
@@ -235,36 +258,42 @@ class Repository(private val context: Context) {
                     studentId = pkg.studentId,
                     familyId = pkg.familyId ?: student?.familyId,
                     amount = pkg.totalPaid,
-                    epochDay = pkg.epochDay,
-                    description = "Package Purchase (${pkg.totalLessons} lessons)"
+                    epochDay = paidOn,
+                    description = context.getString(R.string.pay_package_purchase, pkg.totalLessons)
                 )
             )
         }
+        return rowId
     }
 
+    /** Records a new purchase. Saving a package that already exists never books its price a second time. */
     suspend fun savePackage(pkg: StudentPackage) {
         exclusive {
             if (dao.student(pkg.studentId) == null) return@exclusive
-            insertPackage(pkg)
+            if (pkg.id == 0L) insertPackage(pkg) else dao.updatePackage(pkg)
             reconcilePackages()
         }
     }
 
+    private suspend fun markPackagePaidInternal(packageId: Long) {
+        val current = dao.packagesNow().firstOrNull { it.id == packageId } ?: return
+        if (current.paid) return
+        dao.updatePackage(current.copy(paid = true))
+        val student = dao.student(current.studentId)
+        logPayment(
+            PaymentLog(
+                studentId = current.studentId,
+                familyId = current.familyId ?: student?.familyId,
+                amount = current.totalPaid,
+                epochDay = today(),
+                description = context.getString(R.string.pay_package_settlement, current.totalLessons)
+            )
+        )
+    }
+
     suspend fun markPackagePaid(pkg: StudentPackage) {
         exclusive {
-            val current = dao.packagesNow().firstOrNull { it.id == pkg.id } ?: return@exclusive
-            if (current.paid) return@exclusive
-            dao.updatePackage(current.copy(paid = true))
-            val student = dao.student(current.studentId)
-            logPayment(
-                PaymentLog(
-                    studentId = current.studentId,
-                    familyId = current.familyId ?: student?.familyId,
-                    amount = current.totalPaid,
-                    epochDay = today(),
-                    description = "Package Settlement (${current.totalLessons} lessons)"
-                )
-            )
+            markPackagePaidInternal(pkg.id)
             reconcilePackages()
         }
     }
@@ -279,128 +308,72 @@ class Repository(private val context: Context) {
         }
     }
 
-    /** Declares a package not valid anymore from [fromEpochDay] on (null makes it valid again). */
-    suspend fun setPackageInvalidFrom(pkg: StudentPackage, fromEpochDay: Long?) {
+    /**
+     * "Not valid anymore" / "Make valid again". Lessons already held keep their coverage: the package is
+     * closed from today, or from the day after the last lesson that used it if that is later.
+     */
+    suspend fun setPackageInvalid(pkg: StudentPackage, invalid: Boolean) {
         exclusive {
             val current = dao.packagesNow().firstOrNull { it.id == pkg.id } ?: return@exclusive
-            dao.updatePackage(current.copy(invalidFromEpochDay = fromEpochDay))
+            val from = if (!invalid) null else {
+                val lastUsed = dao.lessonsOfPackage(current.id).maxOfOrNull { it.epochDay }
+                maxOf(today(), (lastUsed ?: Long.MIN_VALUE) + 1)
+            }
+            dao.updatePackage(current.copy(invalidFromEpochDay = from))
             reconcilePackages()
         }
     }
 
-    /**
-     * Creates the packages implied by the student's (or family's) tariff cycle - but only the ones
-     * that do not exist yet. Created in cycle order, so "Pack A" gets a lower id than "Pack B".
-     */
-    private suspend fun ensureCyclePackages(student: Student, paidMap: Map<Long, Boolean>) {
-        ensureAllCyclePackages(paidMap)
+    private fun StudentPackage.belongsTo(studentId: Long, familyId: Long?): Boolean =
+        this.studentId == studentId || (familyId != null && this.familyId == familyId)
+
+    /** The oldest package that can still pay a lesson of this student held on [day]. */
+    private suspend fun availablePackage(studentId: Long, day: Long, lessonId: Long): StudentPackage? {
+        val familyId = dao.student(studentId)?.familyId
+        val lessons = dao.allLessonsNow()
+        return dao.packagesNow()
+            .filter { pkg ->
+                pkg.belongsTo(studentId, familyId) && day >= pkg.epochDay &&
+                    (pkg.invalidFromEpochDay == null || day < pkg.invalidFromEpochDay) &&
+                    lessons.count { it.packageId == pkg.id && it.id != lessonId } < pkg.totalLessons
+            }
+            .minWithOrNull(compareBy<StudentPackage>({ it.epochDay }, { it.id }))
     }
 
-    private suspend fun ensurePackageForLesson(
-        studentId: Long,
-        tariffId: Long?,
-        epochDay: Long,
-        isDoneAndPaid: Boolean,
-        isPackageRate: Boolean,
-        payEntirePackage: Boolean
-    ) {
-        if (!isDoneAndPaid || !isPackageRate || tariffId == null) return
-        val tariff = dao.tariffsNow().firstOrNull { it.id == tariffId && it.type == RateType.PACKAGE } ?: return
-        val student = dao.student(studentId) ?: return
+    /**
+     * Creates the packages implied by the tariff cycle of the student that is being saved - only the missing
+     * ones, and only here. Recalculations must never create packages: a deleted package would come back and
+     * a payment that never happened would be booked. A package counts as paid only if the person said so.
+     */
+    private suspend fun ensureCyclePackages(student: Student, paidMap: Map<Long, Boolean>) {
+        if (!student.activeCycle) return
+        val tariffsById = dao.tariffsNow().associateBy { it.id }
+        val wanted = student.tariffCycle.split(",").mapNotNull { it.trim().toLongOrNull() }
+            .filter { tariffsById[it]?.type == RateType.PACKAGE }
+        if (wanted.isEmpty()) return
+
         val familyId = student.familyId
-        val existingPkgs = dao.packagesForStudentOrFamily(studentId, familyId)
-        val hasPkg = existingPkgs.any { it.tariffId == tariff.id && it.usedLessons < it.totalLessons }
-        if (!hasPkg) {
+        val have = dao.packagesNow()
+            .filter { if (familyId != null) it.familyId == familyId else it.studentId == student.id && it.familyId == null }
+            .groupingBy { it.tariffId }.eachCount()
+        val seen = HashMap<Long, Int>()
+        for (tariffId in wanted) {
+            val occurrence = (seen[tariffId] ?: 0) + 1
+            seen[tariffId] = occurrence
+            if ((have[tariffId] ?: 0) >= occurrence) continue
+            val tariff = tariffsById.getValue(tariffId)
             insertPackage(
                 StudentPackage(
-                    studentId = studentId,
+                    studentId = student.id,
                     familyId = familyId,
                     tariffId = tariff.id,
                     totalLessons = tariff.packageLessons,
-                    usedLessons = 0,
                     totalPaid = tariff.amount,
-                    epochDay = epochDay,
-                    active = true,
-                    paid = payEntirePackage
+                    // All of them are available from the cycle start; they are used up in cycle order.
+                    epochDay = student.cycleStartEpochDay,
+                    paid = paidMap[tariffId] ?: false
                 )
             )
-        } else if (payEntirePackage) {
-            existingPkgs.firstOrNull { it.tariffId == tariff.id && !it.paid }?.let { unpaidPkg ->
-                dao.updatePackage(unpaidPkg.copy(paid = true))
-            }
-        }
-    }
-
-    private suspend fun ensureAllCyclePackages(paidMap: Map<Long, Boolean> = emptyMap()) {
-        val students = dao.studentsNow()
-        val families = dao.familiesNow().associateBy { it.id }
-        val tariffsById = dao.tariffsNow().associateBy { it.id }
-        val allLessons = dao.allLessonsNow()
-        val today = today()
-
-        for (student in students) {
-            val familyId = student.familyId
-            val family = if (familyId != null) families[familyId] else null
-            val isActiveCycle = family?.activeCycle ?: student.activeCycle
-            val cycleStr = if (familyId != null) {
-                family?.tariffCycle.takeIf { !it.isNullOrBlank() } ?: student.tariffCycle
-            } else {
-                student.tariffCycle
-            }
-            val startDay = if (familyId != null) {
-                family?.cycleStartEpochDay ?: student.cycleStartEpochDay
-            } else {
-                student.cycleStartEpochDay
-            }
-
-            val cycleIds = cycleStr.split(",").mapNotNull { it.trim().toLongOrNull() }
-                .filter { tariffsById[it]?.type == RateType.PACKAGE }
-            if (cycleIds.isEmpty()) continue
-
-            val studentLessons = allLessons.filter { it.studentId == student.id || (familyId != null && students.firstOrNull { s -> s.id == it.studentId }?.familyId == familyId) }
-            val maxDay = maxOf(today + 84L, studentLessons.maxOfOrNull { it.epochDay } ?: today)
-            val weeks = Math.floorDiv(mondayOf(maxDay) - mondayOf(startDay), 7L).coerceAtLeast(0L)
-            val cycleSize = cycleIds.size
-            if (cycleSize == 0) continue
-            val maxK = 0L // Only create packages for the current cycle (k = 0), avoiding future unpaid packages
-
-            var existing = mutableListOf<StudentPackage>().apply {
-                addAll(dao.packagesNow().filter {
-                    if (familyId != null) it.familyId == familyId else (it.studentId == student.id && it.familyId == null)
-                })
-            }
-
-            for (k in 0..maxK) {
-                for (i in cycleIds.indices) {
-                    val tariffId = cycleIds[i]
-                    val expectedEpochDay = startDay + (i + k * cycleSize) * 7
-                    val exists = existing.any { pkg ->
-                        pkg.tariffId == tariffId && Math.abs(pkg.epochDay - expectedEpochDay) <= (cycleSize * 7) / 2
-                    }
-                    if (!exists) {
-                        val tariff = tariffsById.getValue(tariffId)
-                        val isPaid = if (k == 0L) (paidMap[tariffId] ?: true) else false
-                        insertPackage(
-                            StudentPackage(
-                                studentId = student.id,
-                                familyId = familyId,
-                                tariffId = tariff.id,
-                                totalLessons = tariff.packageLessons,
-                                usedLessons = 0,
-                                totalPaid = tariff.amount,
-                                epochDay = expectedEpochDay,
-                                active = true,
-                                paid = isPaid
-                            )
-                        )
-                        existing = mutableListOf<StudentPackage>().apply {
-                            addAll(dao.packagesNow().filter {
-                                if (familyId != null) it.familyId == familyId else (it.studentId == student.id && it.familyId == null)
-                            })
-                        }
-                    }
-                }
-            }
         }
     }
 
@@ -436,43 +409,11 @@ class Repository(private val context: Context) {
             }
     }
 
-    // ---------------- Tariff Resolution ----------------
-
-    /** Default tariff for a lesson on [day]: walks the student's or family's tariff cycle week by week. */
-    fun defaultTariffFor(
-        student: Student,
-        day: Long,
-        tariffs: List<Tariff>,
-        familiesMap: Map<Long, Family>
-    ): Tariff? {
-        val fallback = tariffs.minByOrNull { it.id }
-        val cycleStr = if (student.familyId != null) {
-            familiesMap[student.familyId]?.tariffCycle.takeIf { !it.isNullOrBlank() } ?: student.tariffCycle
-        } else {
-            student.tariffCycle
-        }
-        val startDay = if (student.familyId != null) {
-            familiesMap[student.familyId]?.cycleStartEpochDay ?: student.cycleStartEpochDay
-        } else {
-            student.cycleStartEpochDay
-        }
-
-        val ids = cycleStr.split(",").mapNotNull { it.trim().toLongOrNull() }
-        if (ids.isEmpty()) return fallback
-        val weeks = Math.floorDiv(mondayOf(day) - mondayOf(startDay), 7L)
-        val id = ids[Math.floorMod(weeks, ids.size.toLong()).toInt()]
-        return tariffs.firstOrNull { it.id == id } ?: fallback
-    }
-
-    private fun mondayOf(epochDay: Long): Long = epochDay - Math.floorMod(epochDay + 3, 7L)
-
     private fun nextOccurrence(slots: List<SlotDraft>, from: Long): Long {
         if (slots.isEmpty()) return from
         val dayOfWeek = LocalDate.ofEpochDay(from).dayOfWeek.value
         return slots.minOf { from + Math.floorMod(it.day - dayOfWeek, 7) }
     }
-
-    // ---------------- Students & Ad-hoc Lessons ----------------
 
     suspend fun saveStudent(student: Student, slots: List<SlotDraft>, restartCycle: Boolean, generatePastLessons: Boolean = false) {
         saveStudentWithPackages(student, slots, restartCycle, generatePastLessons, emptyMap(), null)
@@ -510,7 +451,9 @@ class Repository(private val context: Context) {
 
             if (familyId != null) {
                 dao.family(familyId)?.let { fam ->
-                    dao.upsertFamily(fam.copy(tariffCycle = resolved.tariffCycle, cycleStartEpochDay = start))
+                    dao.upsertFamily(
+                        fam.copy(tariffCycle = resolved.tariffCycle, cycleStartEpochDay = start, activeCycle = resolved.activeCycle)
+                    )
                 }
             }
 
@@ -519,6 +462,15 @@ class Repository(private val context: Context) {
             dao.allScheduled().filter { it.studentId == id && it.slotId != null }
                 .forEach { NotificationHelper.cancel(context, it.id) }
             dao.deleteFutureScheduled(id, today, now.hour * 60 + now.minute)
+            // Hand-priced lessons survive, unless their weekly slot no longer exists.
+            val slotTimes = slots.map { it.day to it.start }.toSet()
+            val cutOff = LocalDateTime.now()
+            dao.allScheduled()
+                .filter {
+                    it.studentId == id && it.slotId != null && it.priceLocked && it.startDateTime().isAfter(cutOff) &&
+                        (LocalDate.ofEpochDay(it.epochDay).dayOfWeek.value to it.startMinutes) !in slotTimes
+                }
+                .forEach { dao.deleteLesson(it.id) }
             dao.deleteSlotsOf(id)
             slots.forEach {
                 dao.insertSlot(WeeklySlot(studentId = id, dayOfWeek = it.day, startMinutes = it.start, durationMinutes = it.duration))
@@ -530,6 +482,7 @@ class Repository(private val context: Context) {
             }
 
             ensureCyclePackages(resolved, packagePaidMap)
+
 
             generateLessonsInternal(
                 fromEpochDay = if (generatePastLessons && start < today) start else null,
@@ -558,18 +511,12 @@ class Repository(private val context: Context) {
         receivedAmount: Double? = null
     ) {
         exclusive {
-            val student = dao.student(studentId) ?: return@exclusive
+            if (dao.student(studentId) == null) return@exclusive
             val tariff = tariffId?.let { id -> dao.tariffsNow().firstOrNull { it.id == id } }
             val matchesTariff = tariff != null && tariff.amount == rateAmount && tariff.type == rateType
             val effectiveTariffId = if (matchesTariff) tariff?.id else null
-            val pkgLessons = tariff?.packageLessons ?: 4
-            val amount = computeAmount(rateAmount, rateType, durationMinutes, pkgLessons)
-
-            val isPackage = rateType == RateType.PACKAGE || tariff?.type == RateType.PACKAGE
-            ensurePackageForLesson(studentId, tariff?.id ?: tariffId, epochDay, status == LessonStatus.DONE && paid, isPackage, payEntirePackage)
-
-            val cashSettled = paid && status == LessonStatus.DONE && !isPackage
-            val finalReceived = if (cashSettled && receivedAmount != null) receivedAmount else (if (cashSettled) amount else 0.0)
+            // A hand-typed price is the price of this lesson, never a whole package to be divided up.
+            val type = if (!matchesTariff && rateType == RateType.PACKAGE) RateType.PER_LESSON else rateType
 
             val lesson = Lesson(
                 studentId = studentId,
@@ -577,44 +524,27 @@ class Repository(private val context: Context) {
                 epochDay = epochDay,
                 startMinutes = startMinutes,
                 durationMinutes = durationMinutes,
-                status = status,
+                status = if (status == LessonStatus.SKIPPED) status else LessonStatus.SCHEDULED,
                 tariffId = effectiveTariffId,
                 rateAmount = rateAmount,
-                rateType = rateType,
-                amountDue = if (status == LessonStatus.SKIPPED) 0.0 else amount,
-                paid = paid && status != LessonStatus.SKIPPED,
-                amountPaid = if (cashSettled) minOf(finalReceived, amount) else 0.0
+                rateType = type,
+                amountDue = if (status == LessonStatus.SKIPPED) 0.0
+                else computeAmount(rateAmount, type, durationMinutes, tariff?.packageLessons ?: 4)
             )
             val newId = dao.insertLesson(lesson)
             if (newId <= 0L) return@exclusive
 
-            if (cashSettled && finalReceived > amount) {
-                val surplus = round2(finalReceived - amount)
-                dao.upsertAdvancePayment(
-                    AdvancePayment(
-                        studentId = studentId,
-                        amount = surplus,
-                        epochDay = epochDay,
-                        note = "Lesson overpayment credit"
-                    )
+            if (status == LessonStatus.DONE) {
+                val description = if (matchesTariff) context.getString(R.string.pay_adhoc_tariff, tariff?.name ?: "")
+                else context.getString(R.string.pay_adhoc)
+                closeLessonInternal(
+                    newId, LessonStatus.DONE, rateAmount, type, effectiveTariffId, paid,
+                    payEntirePackage, receivedAmount, description
                 )
-                logPayment(
-                    PaymentLog(
-                        studentId = studentId,
-                        familyId = student.familyId,
-                        amount = surplus,
-                        epochDay = epochDay,
-                        description = "Advance Credit (Overpayment)",
-                        lessonId = newId
-                    )
-                )
+            } else {
+                if (status == LessonStatus.SCHEDULED) NotificationHelper.schedule(context, lesson.copy(id = newId))
+                reconcilePackages()
             }
-
-            if (status == LessonStatus.SCHEDULED) NotificationHelper.schedule(context, lesson.copy(id = newId))
-
-            reconcilePackages()
-
-            syncLessonPayment(newId, tariff?.name?.let { "Package / Ad-hoc: $it" } ?: "Ad-hoc Lesson")
         }
     }
 
@@ -628,6 +558,7 @@ class Repository(private val context: Context) {
             }
             dao.lessonsOfStudent(id).forEach { NotificationHelper.cancel(context, it.id) }
             dao.deleteStudent(id)
+            dao.deleteDeletedSlotsOf(id)
             reconcilePackages()
         }
     }
@@ -656,7 +587,9 @@ class Repository(private val context: Context) {
         val students = dao.studentsNow().associateBy { it.id }
         val familiesMap = dao.familiesNow().associateBy { it.id }
         val holidaysMap = students.keys.associateWith { dao.holidaysOf(it) }
-        val existing = dao.allLessonsNow().mapTo(HashSet()) { Triple(it.studentId, it.epochDay, it.startMinutes) }
+        // Times that are taken: existing lessons, weekly lessons deleted by hand, and the ones planned below.
+        val taken = dao.allLessonsNow().mapTo(HashSet()) { Triple(it.studentId, it.epochDay, it.startMinutes) }
+        dao.deletedSlotsNow().forEach { taken.add(Triple(it.studentId, it.epochDay, it.startMinutes)) }
 
         data class Candidate(
             val studentId: Long, val slotId: Long, val epochDay: Long,
@@ -677,7 +610,7 @@ class Repository(private val context: Context) {
                     .plusMinutes((slot.startMinutes + slot.durationMinutes).toLong())
                 val ended = end.isBefore(now)
                 if (ended && !markPastDone) continue
-                if (Triple(student.id, d, slot.startMinutes) in existing) continue
+                if (!taken.add(Triple(student.id, d, slot.startMinutes))) continue
 
                 candidates.add(Candidate(student.id, slot.id, d, slot.startMinutes, slot.durationMinutes, ended))
             }
@@ -722,9 +655,10 @@ class Repository(private val context: Context) {
      *    lessons are never repriced;
      *  - finally advance credit is put to work on the held, unpaid lessons.
      * It always runs (no early return), so a tariff edit reprices future lessons even without any package.
+     * It never creates packages or income (see ensureCyclePackages).
      */
     private suspend fun reconcilePackages() {
-        ensureAllCyclePackages()
+        val now = LocalDateTime.now()
         val packages = dao.packagesNow()
         val lessons = dao.allLessonsNow()
 
@@ -758,7 +692,7 @@ class Repository(private val context: Context) {
                     amountDue = packageShare(donePkg, lesson.durationMinutes),
                     paid = true
                 )
-                tariffPkg != null && lesson.status == LessonStatus.SCHEDULED -> lesson.copy(
+                tariffPkg != null && lesson.status == LessonStatus.SCHEDULED && !lesson.priceLocked -> lesson.copy(
                     packageId = null,
                     tariffId = tariffPkg.tariffId,
                     rateAmount = tariffPkg.totalPaid,
@@ -782,8 +716,10 @@ class Repository(private val context: Context) {
                         else computeAmount(rate, type, lesson.durationMinutes, tariff?.packageLessons ?: 4)
                     )
                 }
-                lesson.status == LessonStatus.SCHEDULED && lesson.slotId != null -> {
-                    // Only lessons generated from a weekly slot follow the cycle. Ad-hoc / custom ones keep their price.
+                lesson.status == LessonStatus.SCHEDULED && lesson.slotId != null && !lesson.priceLocked &&
+                    lesson.endDateTime().isAfter(now) -> {
+                    // Only upcoming lessons generated from a weekly slot follow the cycle. Ad-hoc, hand-priced
+                    // and already ended ones keep their price.
                     val tariff = studentsMap[lesson.studentId]
                         ?.let { defaultTariffFor(it, lesson.epochDay, tariffList, familiesMap) }
                     val rate = tariff?.amount ?: lesson.rateAmount
@@ -814,8 +750,10 @@ class Repository(private val context: Context) {
             studentsMap[studentId]?.let { BalanceCalculator.scopeKey(it.familyId, it.id) }
 
         val advancesByScope = dao.allAdvancePayments().first().groupBy { scopeOf(it.studentId) }
-        for ((scope, advances) in advancesByScope) {
-            if (scope == null) continue
+        // Payers whose last advance was deleted still have lessons to release.
+        val spentScopes = dao.allLessonsNow().filter { it.creditApplied > 0.0 }.map { scopeOf(it.studentId) }
+        for (scope in (advancesByScope.keys + spentScopes).filterNotNull()) {
+            val advances = advancesByScope[scope].orEmpty()
             val received = advances.sumOf { it.amount }
             var scopeLessons = dao.allLessonsNow().filter { scopeOf(it.studentId) == scope }
             var pool = round2(received - scopeLessons.sumOf { it.creditApplied })
@@ -859,6 +797,9 @@ class Repository(private val context: Context) {
 
     /**
      * Closes a lesson as held (with the chosen tariff and paid flag), skipped, or puts it back to scheduled.
+     * [receivedAmount] is the money handed over now (null = whatever is still missing); less than what is
+     * due leaves the rest open, more becomes advance credit. Money already recorded is never dropped unless
+     * "paid" is taken off a fully paid lesson or the lesson stops being held.
      * Package credits and advance credit are applied by reconcilePackages().
      */
     suspend fun closeLesson(
@@ -872,77 +813,185 @@ class Repository(private val context: Context) {
         receivedAmount: Double? = null
     ) {
         exclusive {
-            val lesson = dao.lesson(lessonId) ?: return@exclusive
-            val tariff = tariffId?.let { id -> dao.tariffsNow().firstOrNull { it.id == id } }
-            val pkgLessons = tariff?.packageLessons ?: 4
+            closeLessonInternal(lessonId, status, rate, type, tariffId, paid, payEntirePackage, receivedAmount, null)
+        }
+    }
 
-            val held = status == LessonStatus.DONE
-            val isPackage = type == RateType.PACKAGE || tariff?.type == RateType.PACKAGE
-            ensurePackageForLesson(lesson.studentId, tariffId, lesson.epochDay, held && paid, isPackage, payEntirePackage)
+    private suspend fun closeLessonInternal(
+        lessonId: Long,
+        status: LessonStatus,
+        rate: Double,
+        type: RateType,
+        tariffId: Long?,
+        paid: Boolean,
+        payEntirePackage: Boolean,
+        receivedAmount: Double?,
+        description: String?
+    ) {
+        val lesson = dao.lesson(lessonId) ?: return
+        val tariff = tariffId?.let { id -> dao.tariffsNow().firstOrNull { it.id == id } }
+        val held = status == LessonStatus.DONE
+        val samePrice = tariffId == lesson.tariffId && rate == lesson.rateAmount && type == lesson.rateType
+        // An unchanged price keeps the stored amount (a package share may differ from the tariff's formula).
+        val amountDue = when {
+            status == LessonStatus.SKIPPED -> 0.0
+            samePrice && lesson.status != LessonStatus.SKIPPED -> lesson.amountDue
+            else -> computeAmount(rate, type, lesson.durationMinutes, tariff?.packageLessons ?: 4)
+        }
 
-            val amountDue = if (status == LessonStatus.SKIPPED) 0.0 else computeAmount(rate, type, lesson.durationMinutes, pkgLessons)
-            val cashSettled = held && paid && !isPackage
-            val finalReceived = if (cashSettled && receivedAmount != null) receivedAmount else (if (cashSettled) amountDue else 0.0)
+        // Already covered by a package and nothing about it changes: only the package itself may get paid.
+        if (held && lesson.status == LessonStatus.DONE && lesson.packageId != null && samePrice) {
+            if (paid && payEntirePackage) markPackagePaidInternal(lesson.packageId)
+            reconcilePackages()
+            return
+        }
 
-            val updated = lesson.copy(
+        val updated = if (!held) {
+            val locked = when {
+                status != LessonStatus.SCHEDULED -> lesson.priceLocked
+                samePrice -> lesson.priceLocked
+                else -> !isDefaultPrice(lesson, tariffId, rate, type)
+            }
+            lesson.copy(
                 status = status,
                 tariffId = if (status == LessonStatus.SKIPPED) lesson.tariffId else tariffId,
                 rateAmount = if (status == LessonStatus.SKIPPED) lesson.rateAmount else rate,
                 rateType = if (status == LessonStatus.SKIPPED) lesson.rateType else type,
                 amountDue = amountDue,
-                paid = held && paid,
+                paid = false,
                 packageId = null,
-                amountPaid = if (cashSettled) minOf(finalReceived, amountDue) else 0.0,
+                amountPaid = 0.0,
                 creditApplied = 0.0,
-                creditPaid = false
+                creditPaid = false,
+                priceLocked = locked
             )
-            dao.updateLesson(updated)
-
-            if (cashSettled && finalReceived > amountDue) {
-                val surplus = round2(finalReceived - amountDue)
-                val student = dao.student(lesson.studentId)
-                dao.upsertAdvancePayment(
-                    AdvancePayment(
-                        studentId = lesson.studentId,
-                        amount = surplus,
-                        epochDay = lesson.epochDay,
-                        note = "Lesson overpayment credit"
-                    )
-                )
-                logPayment(
-                    PaymentLog(
-                        studentId = lesson.studentId,
-                        familyId = student?.familyId,
-                        amount = surplus,
-                        epochDay = lesson.epochDay,
-                        description = "Advance Credit (Overpayment)",
-                        lessonId = lesson.id
-                    )
-                )
-            }
-
-            NotificationHelper.cancel(context, lessonId)
-            if (status == LessonStatus.SCHEDULED) NotificationHelper.schedule(context, updated)
-
-            reconcilePackages()
-
-            val saved = dao.lesson(lessonId) ?: return@exclusive
-            val desc = if (saved.rateType == RateType.PACKAGE) "Package Paid (${tariff?.name ?: "Standard"})" else "Lesson Payment"
-            syncLessonPayment(lessonId, desc)
+        } else {
+            settleHeldLesson(lesson, rate, type, tariffId, tariff, amountDue, samePrice, paid, payEntirePackage, receivedAmount)
         }
+        dao.updateLesson(updated)
+
+        NotificationHelper.cancel(context, lessonId)
+        if (status == LessonStatus.SCHEDULED) NotificationHelper.schedule(context, updated)
+
+        reconcilePackages()
+
+        // Only touch the income log when the money changed, so a payment removed from the history stays removed.
+        val saved = dao.lesson(lessonId) ?: return
+        if (cashOf(saved) != cashOf(lesson)) {
+            syncLessonPayment(
+                lessonId,
+                description
+                    ?: if (saved.rateType == RateType.PACKAGE) context.getString(R.string.pay_package_paid, tariff?.name ?: "")
+                    else context.getString(R.string.pay_lesson)
+            )
+        }
+    }
+
+    /** Works out who pays a held lesson: a package, the money just received, and/or money already there. */
+    private suspend fun settleHeldLesson(
+        lesson: Lesson,
+        rate: Double,
+        type: RateType,
+        tariffId: Long?,
+        tariff: Tariff?,
+        amountDue: Double,
+        samePrice: Boolean,
+        paid: Boolean,
+        payEntirePackage: Boolean,
+        receivedAmount: Double?
+    ): Lesson {
+        val base = lesson.copy(
+            status = LessonStatus.DONE, tariffId = tariffId, rateAmount = rate, rateType = type,
+            amountDue = amountDue, packageId = null, paid = false, amountPaid = 0.0, creditApplied = 0.0, creditPaid = false
+        )
+        // Money already recorded on this lesson.
+        val settledBefore = lesson.status == LessonStatus.DONE && lesson.packageId == null
+        val oldCredit = if (settledBefore) lesson.creditApplied else 0.0
+        val oldCash = if (settledBefore) (lesson.amountPaid - lesson.creditApplied).coerceAtLeast(0.0) else 0.0
+        val wasPaid = settledBefore && lesson.paid
+
+        val isPackage = type == RateType.PACKAGE || tariff?.type == RateType.PACKAGE
+        if (paid && isPackage && oldCash <= 0.0 && oldCredit <= 0.0) {
+            var pkg = availablePackage(lesson.studentId, lesson.epochDay, lesson.id)
+            if (pkg != null && payEntirePackage) markPackagePaidInternal(pkg.id)
+            if (pkg == null && payEntirePackage && tariff != null) {
+                val newId = insertPackage(
+                    StudentPackage(
+                        studentId = lesson.studentId,
+                        familyId = dao.student(lesson.studentId)?.familyId,
+                        tariffId = tariff.id,
+                        totalLessons = tariff.packageLessons,
+                        totalPaid = tariff.amount,
+                        epochDay = lesson.epochDay,
+                        paid = true
+                    ),
+                    paidOn = today()
+                )
+                pkg = dao.packagesNow().firstOrNull { it.id == newId }
+            }
+            // Covered: reconcilePackages() fills in the package price.
+            if (pkg != null) return base.copy(packageId = pkg.id, paid = true)
+            // No package and not buying one: the money is for this single lesson.
+        }
+
+        // Re-saving a paid lesson without changing anything must not move money around.
+        if (paid && wasPaid && samePrice && receivedAmount == null) {
+            return base.copy(
+                paid = true, amountPaid = lesson.amountPaid,
+                creditApplied = lesson.creditApplied, creditPaid = lesson.creditPaid
+            )
+        }
+
+        var credit = minOf(oldCredit, amountDue)
+        var cash = when {
+            paid -> {
+                val before = if (wasPaid) 0.0 else oldCash
+                before + (receivedAmount ?: (amountDue - credit - before)).coerceAtLeast(0.0)
+            }
+            // "Paid" taken off a paid lesson: undo it. An instalment on an open lesson stays.
+            wasPaid -> { credit = 0.0; 0.0 }
+            else -> oldCash
+        }
+        cash = round2(cash)
+
+        val surplus = round2(cash + credit - amountDue)
+        if (surplus > 0.0) {
+            cash = round2(cash - surplus)
+            recordAdvance(
+                AdvancePayment(
+                    studentId = lesson.studentId, amount = surplus, epochDay = today(),
+                    note = context.getString(R.string.pay_overpayment)
+                )
+            )
+        }
+        val settled = round2(cash + credit)
+        val fullyPaid = settled >= amountDue - 0.005 && (paid || settled > 0.0)
+        return base.copy(paid = fullyPaid, amountPaid = settled, creditApplied = credit, creditPaid = fullyPaid && credit > 0.0)
+    }
+
+    private suspend fun isDefaultPrice(lesson: Lesson, tariffId: Long?, rate: Double, type: RateType): Boolean {
+        val student = dao.student(lesson.studentId) ?: return false
+        val default = defaultTariffFor(
+            student, lesson.epochDay, dao.tariffsNow(), dao.familiesNow().associateBy { it.id }
+        ) ?: return false
+        return default.id == tariffId && default.amount == rate && default.type == type
     }
 
     /** Used by the notification buttons: keeps the default tariff. Only acts on lessons still waiting for confirmation. */
     suspend fun quickClose(lessonId: Long, action: String?) {
-        val lesson = dao.lesson(lessonId) ?: return
-        if (lesson.status != LessonStatus.SCHEDULED) return
-        when (action) {
-            NotificationHelper.ACTION_PAID ->
-                closeLesson(lessonId, LessonStatus.DONE, lesson.rateAmount, lesson.rateType, lesson.tariffId, true)
-            NotificationHelper.ACTION_UNPAID ->
-                closeLesson(lessonId, LessonStatus.DONE, lesson.rateAmount, lesson.rateType, lesson.tariffId, false)
-            NotificationHelper.ACTION_SKIPPED ->
-                closeLesson(lessonId, LessonStatus.SKIPPED, lesson.rateAmount, lesson.rateType, lesson.tariffId, false)
+        exclusive {
+            val lesson = dao.lesson(lessonId) ?: return@exclusive
+            if (lesson.status != LessonStatus.SCHEDULED) return@exclusive
+            val (status, paid) = when (action) {
+                NotificationHelper.ACTION_PAID -> LessonStatus.DONE to true
+                NotificationHelper.ACTION_UNPAID -> LessonStatus.DONE to false
+                NotificationHelper.ACTION_SKIPPED -> LessonStatus.SKIPPED to false
+                else -> return@exclusive
+            }
+            closeLessonInternal(
+                lessonId, status, lesson.rateAmount, lesson.rateType, lesson.tariffId, paid,
+                payEntirePackage = false, receivedAmount = null, description = null
+            )
         }
     }
 
@@ -950,7 +999,7 @@ class Repository(private val context: Context) {
         exclusive {
             val unpaidList = dao.unpaidNow().filter { it.studentId == studentId }
             dao.markAllPaid(studentId) // paid = 1, amountPaid = amountDue
-            unpaidList.forEach { syncLessonPayment(it.id, "Lesson Payment") }
+            unpaidList.forEach { syncLessonPayment(it.id, context.getString(R.string.pay_lesson)) }
         }
     }
 
@@ -959,38 +1008,61 @@ class Repository(private val context: Context) {
             val studentIds = dao.studentsNow().filter { it.familyId == familyId }.map { it.id }
             val unpaidList = dao.unpaidNow().filter { it.studentId in studentIds }
             dao.markAllFamilyPaid(familyId)
-            unpaidList.forEach { syncLessonPayment(it.id, "Family Lesson Payment") }
+            unpaidList.forEach { syncLessonPayment(it.id, context.getString(R.string.pay_family_lesson)) }
         }
     }
 
+    /**
+     * "Deduct from this package" (packageId) or "Remove from package" (null). Only a lesson that took place
+     * can be deducted, from a package of the payer that still has credit and was valid on that day. A removed
+     * lesson becomes a normal charge with a custom price, otherwise the package would take it straight back.
+     */
     suspend fun assignLessonToPackage(lessonId: Long, packageId: Long?) {
         exclusive {
             val lesson = dao.lesson(lessonId) ?: return@exclusive
-            val pkg = packageId?.let { pid -> dao.packagesNow().firstOrNull { it.id == pid } }
-            if (packageId != null && pkg == null) return@exclusive
+            val familiesMap = dao.familiesNow().associateBy { it.id }
+            val student = dao.student(lesson.studentId) ?: return@exclusive
 
-            val updated = if (pkg != null) {
+            val updated = if (packageId != null) {
+                val pkg = dao.packagesNow().firstOrNull { it.id == packageId } ?: return@exclusive
+                val tookPlace = lesson.status == LessonStatus.DONE ||
+                    (lesson.status == LessonStatus.SCHEDULED && lesson.endDateTime().isBefore(LocalDateTime.now()))
+                val used = dao.lessonsOfPackage(pkg.id).count { it.id != lesson.id }
+                val validThatDay = pkg.invalidFromEpochDay == null || lesson.epochDay < pkg.invalidFromEpochDay
+                if (!tookPlace || !pkg.belongsTo(student.id, student.familyId) || used >= pkg.totalLessons || !validThatDay) {
+                    return@exclusive
+                }
+                NotificationHelper.cancel(context, lesson.id)
                 lesson.copy(
+                    status = LessonStatus.DONE,
                     packageId = pkg.id,
                     tariffId = pkg.tariffId,
                     rateAmount = pkg.totalPaid,
                     rateType = RateType.PACKAGE,
                     amountDue = packageShare(pkg, lesson.durationMinutes),
-                    paid = true
+                    paid = true,
+                    amountPaid = 0.0,
+                    creditApplied = 0.0,
+                    creditPaid = false
                 )
             } else {
-                val tariff = dao.studentsNow().firstOrNull { it.id == lesson.studentId }
-                    ?.let { defaultTariffFor(it, lesson.epochDay, dao.tariffsNow(), dao.familiesNow().associateBy { f -> f.id }) }
-                val rate = tariff?.amount ?: lesson.rateAmount
-                val type = tariff?.type ?: lesson.rateType
+                if (lesson.packageId == null) return@exclusive
+                val tariff = defaultTariffFor(student, lesson.epochDay, dao.tariffsNow(), familiesMap)
+                val amount = when {
+                    lesson.status == LessonStatus.SKIPPED -> 0.0
+                    tariff == null -> lesson.amountDue
+                    else -> computeAmount(tariff.amount, tariff.type, lesson.durationMinutes, tariff.packageLessons)
+                }
                 lesson.copy(
                     packageId = null,
+                    tariffId = null,
+                    rateAmount = amount,
+                    rateType = RateType.PER_LESSON,
+                    amountDue = amount,
                     paid = false,
-                    tariffId = tariff?.id,
-                    rateAmount = rate,
-                    rateType = type,
-                    amountDue = if (lesson.status == LessonStatus.SKIPPED) 0.0
-                    else computeAmount(rate, type, lesson.durationMinutes, tariff?.packageLessons ?: 4)
+                    amountPaid = 0.0,
+                    creditApplied = 0.0,
+                    creditPaid = false
                 )
             }
             dao.updateLesson(updated)
@@ -998,8 +1070,14 @@ class Repository(private val context: Context) {
         }
     }
 
+    /** Removes the lesson and the income recorded for it. A weekly lesson is remembered, so it stays deleted. */
     suspend fun deleteLesson(lessonId: Long) {
         exclusive {
+            val lesson = dao.lesson(lessonId) ?: return@exclusive
+            if (lesson.slotId != null) {
+                dao.insertDeletedSlot(DeletedSlotLesson(lesson.studentId, lesson.epochDay, lesson.startMinutes))
+            }
+            dao.paymentsOfLesson(lessonId).forEach { dao.deletePayment(it) }
             dao.deleteLesson(lessonId)
             NotificationHelper.cancel(context, lessonId)
             reconcilePackages() // frees the package / advance credit for the next lesson
@@ -1010,10 +1088,10 @@ class Repository(private val context: Context) {
         exclusive {
             dao.deletePayment(payment)
             // Deleting an advance's income entry deletes the advance too, otherwise its credit would live on.
-            dao.advancePaymentsOf(payment.studentId).firstOrNull {
-                it.amount == payment.amount && it.epochDay == payment.epochDay &&
-                    it.note.ifBlank { ADVANCE_DESC } == payment.description
-            }?.let { dao.deleteAdvancePayment(it) }
+            if (payment.lessonId == null) {
+                dao.advancePaymentsOf(payment.studentId).firstOrNull { isIncomeOf(payment, it) }
+                    ?.let { dao.deleteAdvancePayment(it) }
+            }
             reconcilePackages()
         }
     }
@@ -1041,22 +1119,8 @@ class Repository(private val context: Context) {
             dao.deleteAllDebits()
             dao.deleteAllPayments()
             dao.deleteAllPackages()
+            dao.deleteAllDeletedSlots()
             DefaultTariffs.build(context).forEach { dao.upsertTariff(it) }
         }
     }
-}
-
-fun limitFuturePackages(packages: List<StudentPackage>, today: Long = LocalDate.now().toEpochDay()): List<StudentPackage> {
-    val grouped = packages.groupBy { if (it.familyId != null) "f_${it.familyId}" else "s_${it.studentId}" }
-    val result = mutableListOf<StudentPackage>()
-    for ((_, group) in grouped) {
-        val sorted = group.sortedWith(compareBy<StudentPackage>({ it.epochDay }, { it.id }))
-        val pastOrCurrent = sorted.filter { it.epochDay <= today }
-        val future = sorted.filter { it.epochDay > today }
-        result.addAll(pastOrCurrent)
-        if (future.isNotEmpty()) {
-            result.add(future.first())
-        }
-    }
-    return result.sortedWith(compareByDescending<StudentPackage>({ it.active }).thenByDescending { it.epochDay }.thenByDescending { it.id })
 }

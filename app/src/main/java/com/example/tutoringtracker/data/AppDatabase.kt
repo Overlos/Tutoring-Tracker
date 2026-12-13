@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Tariff::class, Family::class, Student::class, WeeklySlot::class, Lesson::class, AdvancePayment::class, Holiday::class, StudentDebit::class, PaymentLog::class, StudentPackage::class],
+    entities = [Tariff::class, Family::class, Student::class, WeeklySlot::class, Lesson::class, AdvancePayment::class, Holiday::class, StudentDebit::class, PaymentLog::class, StudentPackage::class, DeletedSlotLesson::class],
     version = AppDatabase.VERSION,
     exportSchema = false
 )
@@ -16,7 +16,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): AppDao
 
     companion object {
-        const val VERSION = 13
+        const val VERSION = 14
         /** Oldest schema a migration path exists for (also used to validate imported backups). */
         const val MIN_SUPPORTED_VERSION = 8
         const val FILE_NAME = "tutoring_tracker.db"
@@ -39,7 +39,7 @@ abstract class AppDatabase : RoomDatabase() {
                         }
                     }
                 })
-                .addMigrations(migration8to9(context), migration9to10(), migration10to11(), migration11to12(), migration12to13())
+                .addMigrations(migration8to9(context), migration9to10(), migration10to11(), migration11to12(), migration12to13(), migration13to14())
                 // Only truly ancient development schemas may be wiped. A newer or unknown version now fails
                 // loudly instead of silently erasing the user's data.
                 .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5, 6, 7)
@@ -98,6 +98,30 @@ abstract class AppDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE Student ADD COLUMN activeCycle INTEGER NOT NULL DEFAULT 1")
                 db.execSQL("ALTER TABLE Family ADD COLUMN activeCycle INTEGER NOT NULL DEFAULT 1")
+            }
+        }
+
+        /**
+         * v14: hand-picked lesson prices are remembered, deleted weekly lessons stay deleted, and two kinds of
+         * inconsistent lesson rows left by earlier versions are repaired (bookkeeping only, no money changes).
+         */
+        private fun migration13to14() = object : Migration(13, 14) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE Lesson ADD COLUMN priceLocked INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS DeletedSlotLesson (studentId INTEGER NOT NULL, epochDay INTEGER NOT NULL, " +
+                        "startMinutes INTEGER NOT NULL, PRIMARY KEY(studentId, epochDay, startMinutes))"
+                )
+                // Paid outside a package but with no amount recorded: record the amount.
+                db.execSQL(
+                    "UPDATE Lesson SET amountPaid = amountDue WHERE status = 'DONE' AND paid = 1 " +
+                        "AND packageId IS NULL AND amountPaid <= 0 AND creditApplied <= 0"
+                )
+                // Fully received but flagged unpaid.
+                db.execSQL(
+                    "UPDATE Lesson SET paid = 1 WHERE status = 'DONE' AND paid = 0 AND packageId IS NULL " +
+                        "AND amountDue > 0 AND amountPaid >= amountDue"
+                )
             }
         }
 

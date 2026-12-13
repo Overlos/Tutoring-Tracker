@@ -96,7 +96,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val currentYearMonth = YearMonth.now()
         val nextYearMonth = currentYearMonth.plusMonths(1)
         lessons.filter { lesson ->
-            if (lesson.status != LessonStatus.SCHEDULED || lesson.epochDay <= today) {
+            // A lesson booked by hand is always shown; the month limit applies to generated weekly lessons.
+            if (lesson.status != LessonStatus.SCHEDULED || lesson.epochDay <= today || lesson.slotId == null) {
                 true
             } else {
                 val lessonYM = YearMonth.from(LocalDate.ofEpochDay(lesson.epochDay))
@@ -202,6 +203,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun savePackage(pkg: StudentPackage) = viewModelScope.launch { repository.savePackage(pkg) }
     fun markPackagePaid(pkg: StudentPackage) = viewModelScope.launch { repository.markPackagePaid(pkg) }
     fun deletePackage(pkg: StudentPackage) = viewModelScope.launch { repository.deletePackage(pkg) }
+    fun setPackageInvalid(pkg: StudentPackage, invalid: Boolean) =
+        viewModelScope.launch { repository.setPackageInvalid(pkg, invalid) }
 
     fun saveHoliday(holiday: Holiday) = viewModelScope.launch { repository.saveHoliday(holiday) }
     fun deleteHoliday(holiday: Holiday) = viewModelScope.launch { repository.deleteHoliday(holiday) }

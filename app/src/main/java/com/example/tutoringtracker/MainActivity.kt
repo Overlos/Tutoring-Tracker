@@ -35,7 +35,8 @@ class MainActivity : ComponentActivity() {
             notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
 
-        handleIntent(intent)
+        // Only on a fresh start: after a rotation the same intent would reopen an already closed dialog.
+        if (savedInstanceState == null) handleIntent(intent)
         viewModel.refresh()
 
         setContent {
@@ -58,6 +59,7 @@ class MainActivity : ComponentActivity() {
         val lessonId = intent?.getLongExtra(NotificationHelper.EXTRA_LESSON, -1L) ?: -1L
         if (lessonId > 0) {
             viewModel.openLessonId.value = lessonId
+            intent?.removeExtra(NotificationHelper.EXTRA_LESSON)
         }
     }
 }

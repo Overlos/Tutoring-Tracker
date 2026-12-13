@@ -51,7 +51,9 @@ fun ReportsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
     val month by viewModel.month.collectAsStateWithLifecycle()
     val lessons by viewModel.monthLessons.collectAsStateWithLifecycle()
 
-    val names = students.associate { it.id to it.name }
+    // Deleted students keep their name through the snapshot stored with each payment.
+    val names = payments.filter { it.studentName.isNotBlank() }.associate { it.studentId to it.studentName } +
+        students.associate { it.id to it.name }
     val byMonth = payments.groupBy { YearMonth.from(LocalDate.ofEpochDay(it.epochDay)) }
         .mapValues { e -> e.value.sumOf { it.amount } }
     val last12 = (11 downTo 0).map { YearMonth.now().minusMonths(it.toLong()) }

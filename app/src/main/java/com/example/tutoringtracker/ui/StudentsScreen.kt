@@ -231,7 +231,7 @@ fun StudentsScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> Unit) {
+fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> Unit, onDeleted: () -> Unit = onDone) {
     val tariffs by viewModel.tariffs.collectAsState()
     val families by viewModel.families.collectAsState()
     val allPackages by viewModel.studentPackages.collectAsState()
@@ -292,6 +292,8 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
 
     /** Package tariffs of the cycle that have no package yet: only these need a "paid or not" answer. */
     fun missingPackageTariffs(): List<Tariff> {
+        // With the cycle switched off no package is created, so there is nothing to ask.
+        if (!activeCycle) return emptyList()
         val existing = allPackages.filter {
             if (familyId != null) it.familyId == familyId else (it.studentId == studentId && it.familyId == null)
         }
@@ -432,6 +434,7 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
                                                 tariffCycleIds.addAll(familyCycle)
                                                 cycleStartEpochDay = fam.cycleStartEpochDay
                                             }
+                                            activeCycle = fam.activeCycle
                                             showFamilyMenu = false
                                         }
                                     )
@@ -616,7 +619,7 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
             message = stringResource(R.string.confirm_delete_student),
             onConfirm = {
                 viewModel.deleteStudent(studentId)
-                onDone()
+                onDeleted()
             },
             onDismiss = { showDeleteConfirm = false }
         )
@@ -637,7 +640,11 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
     if (showSlotDialog) {
         SlotDialog(
             onDismiss = { showSlotDialog = false },
-            onAddSlot = { slotDrafts.add(it); showSlotDialog = false }
+            onAddSlot = { slot ->
+                // The same day and time twice would be one lesson billed twice.
+                if (slotDrafts.none { it.day == slot.day && it.start == slot.start }) slotDrafts.add(slot)
+                showSlotDialog = false
+            }
         )
     }
 

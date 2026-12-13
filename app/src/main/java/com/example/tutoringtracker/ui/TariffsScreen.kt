@@ -41,6 +41,7 @@ import com.example.tutoringtracker.data.Tariff
 fun TariffsScreen(viewModel: MainViewModel) {
     val tariffs by viewModel.tariffs.collectAsState()
     var editingTariff by remember { mutableStateOf<Tariff?>(null) }
+    var tariffToDelete by remember { mutableStateOf<Tariff?>(null) }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -66,7 +67,15 @@ fun TariffsScreen(viewModel: MainViewModel) {
             tariff = tariff,
             onDismiss = { editingTariff = null },
             onSave = { updatedTariff -> viewModel.saveTariff(updatedTariff); editingTariff = null },
-            onDelete = { targetTariff -> viewModel.deleteTariff(targetTariff); editingTariff = null }
+            onDelete = { targetTariff -> tariffToDelete = targetTariff; editingTariff = null }
+        )
+    }
+
+    tariffToDelete?.let { tariff ->
+        ConfirmDialog(
+            message = stringResource(R.string.confirm_delete_tariff, tariff.name),
+            onConfirm = { viewModel.deleteTariff(tariff) },
+            onDismiss = { tariffToDelete = null }
         )
     }
 }
@@ -83,7 +92,7 @@ private fun TariffDialog(
     var rateType by remember(tariff.id) { mutableStateOf(tariff.type) }
     var packageLessonsText by remember(tariff.id) { mutableStateOf(tariff.packageLessons.toString()) }
     val parsedAmount = amountText.replace(',', '.').toDoubleOrNull()
-    val parsedPackageLessons = packageLessonsText.toIntOrNull() ?: 4
+    val parsedPackageLessons = packageLessonsText.toIntOrNull() ?: 0
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -123,7 +132,7 @@ private fun TariffDialog(
                 if (rateType == RateType.PACKAGE) {
                     OutlinedTextField(
                         value = packageLessonsText,
-                        onValueChange = { packageLessonsText = it },
+                        onValueChange = { packageLessonsText = it.filter(Char::isDigit) },
                         label = { Text(stringResource(R.string.lessons_in_package)) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
@@ -133,7 +142,7 @@ private fun TariffDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = name.isNotBlank() && parsedAmount != null && (rateType != RateType.PACKAGE || parsedPackageLessons > 0),
+                enabled = name.isNotBlank() && parsedAmount != null && parsedAmount >= 0 && (rateType != RateType.PACKAGE || parsedPackageLessons > 0),
                 onClick = { onSave(tariff.copy(name = name.trim(), amount = parsedAmount ?: 0.0, type = rateType, packageLessons = if (rateType == RateType.PACKAGE) parsedPackageLessons else 4)) }
             ) { Text(text = stringResource(R.string.save)) }
         },

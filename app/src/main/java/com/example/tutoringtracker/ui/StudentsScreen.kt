@@ -55,6 +55,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -124,6 +125,19 @@ fun StudentsScreen(
     val allLessons by viewModel.allLessons.collectAsState()
     val familiesMap = families.associateBy { it.id }
 
+    var query by rememberSaveable { mutableStateOf("") }
+    var showArchived by rememberSaveable { mutableStateOf(false) }
+    var showFamilies by remember { mutableStateOf(false) }
+    val anyArchived = students.any { it.archived }
+    // Matches the student's name or phone number, or the family name.
+    val shown = students.filter { student ->
+        (showArchived || !student.archived) && (
+            query.isBlank() || student.name.contains(query.trim(), ignoreCase = true) ||
+                student.phone.contains(query.trim()) ||
+                familiesMap[student.familyId]?.name?.contains(query.trim(), ignoreCase = true) == true
+            )
+    }
+
     val balances = remember(students, families, unpaidLessons, studentDebits, studentPackages, advancePayments, allLessons) {
         BalanceCalculator.compute(
             students = students,
@@ -146,10 +160,38 @@ fun StudentsScreen(
             )
         }
         LazyColumn(
-            contentPadding = PaddingValues(16.dp),
+            // Room below the last card, so the add button never covers it.
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            items(students, key = { it.id }) { student ->
+            if (students.isNotEmpty()) {
+                item(key = "search") {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        OutlinedTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            label = { Text(stringResource(R.string.search_students)) },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (anyArchived) {
+                                FilterChip(
+                                    selected = showArchived,
+                                    onClick = { showArchived = !showArchived },
+                                    label = { Text(stringResource(R.string.show_archived)) }
+                                )
+                            }
+                            if (families.isNotEmpty()) {
+                                TextButton(onClick = { showFamilies = true }) {
+                                    Text(stringResource(R.string.family_manage))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            items(shown, key = { it.id }) { student ->
                 val studentSlots = slots.filter { it.studentId == student.id }
                     .sortedBy { it.dayOfWeek * 2000 + it.startMinutes }
                 val family = student.familyId?.let { familiesMap[it] }
@@ -162,7 +204,12 @@ fun StudentsScreen(
                 Card(modifier = Modifier.fillMaxWidth().clickable { onStudentClick(student.id) }) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(text = student.name, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            Text(
+                                text = if (student.archived) stringResource(R.string.join_dot, student.name, stringResource(R.string.archived))
+                                else student.name,
+                                style = MaterialTheme.typography.titleMedium,
+                                modifier = Modifier.weight(1f)
+                            )
                             if (family != null) {
                                 Text(
                                     text = stringResource(R.string.family_label, family.name),
@@ -227,6 +274,78 @@ fun StudentsScreen(
             Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_student))
         }
     }
+
+    if (showFamilies) {
+        ManageFamiliesDialog(
+            families = families,
+            students = students,
+            onRename = { family, newName -> viewModel.saveFamily(family.copy(name = newName)) },
+            onDelete = { viewModel.deleteFamily(it.id) },
+            onDismiss = { showFamilies = false }
+        )
+    }
+}
+
+@Composable
+private fun ManageFamiliesDialog(
+    families: List<Family>,
+    students: List<Student>,
+    onRename: (Family, String) -> Unit,
+    onDelete: (Family) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var toRename by remember { mutableStateOf<Family?>(null) }
+    var toDelete by remember { mutableStateOf<Family?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(R.string.family_manage)) },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                families.forEach { family ->
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(text = family.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                text = students.filter { it.familyId == family.id }.joinToString(", ") { it.name },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.outline
+                            )
+                        }
+                        IconButton(onClick = { toRename = family }) {
+                            Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.rename_family))
+                        }
+                        IconButton(onClick = { toDelete = family }) {
+                            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.delete))
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.close)) } }
+    )
+
+    toRename?.let { family ->
+        RenameFamilyDialog(
+            initialName = family.name,
+            onDismiss = { toRename = null },
+            onRename = { newName ->
+                onRename(family, newName)
+                toRename = null
+            }
+        )
+    }
+    toDelete?.let { family ->
+        ConfirmDialog(
+            message = stringResource(R.string.family_delete_confirm, family.name),
+            onConfirm = {
+                onDelete(family)
+                // Close the list too, so the undo bar can be reached.
+                onDismiss()
+            },
+            onDismiss = { toDelete = null }
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -235,6 +354,9 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
     val tariffs by viewModel.tariffs.collectAsState()
     val families by viewModel.families.collectAsState()
     val allPackages by viewModel.studentPackages.collectAsState()
+    val allSlots by viewModel.slots.collectAsState()
+    val allStudents by viewModel.students.collectAsState()
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var name by remember { mutableStateOf("") }
@@ -247,6 +369,7 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
     var loadedCycleStart by remember { mutableStateOf<Long?>(null) }
     var restartCycle by remember { mutableStateOf(false) }
     var activeCycle by remember { mutableStateOf(true) }
+    var archived by remember { mutableStateOf(false) }
     val slotDrafts = remember { mutableStateListOf<SlotDraft>() }
     val tariffCycleIds = remember { mutableStateListOf<Long>() }
     val studentHolidays = remember { mutableStateListOf<Holiday>() }
@@ -271,6 +394,7 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
                 phone = student.phone
                 notes = student.notes
                 familyId = student.familyId
+                archived = student.archived
                 // Read the family straight from the database: the families list may not have loaded yet.
                 val family = student.familyId?.let { viewModel.getFamily(it) }
                 val cycleStr = family?.tariffCycle?.takeIf { it.isNotBlank() } ?: student.tariffCycle
@@ -292,8 +416,8 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
 
     /** Package tariffs of the cycle that have no package yet: only these need a "paid or not" answer. */
     fun missingPackageTariffs(): List<Tariff> {
-        // With the cycle switched off no package is created, so there is nothing to ask.
-        if (!activeCycle) return emptyList()
+        // With the cycle switched off or the student archived no package is created, so there is nothing to ask.
+        if (!activeCycle || archived) return emptyList()
         val existing = allPackages.filter {
             if (familyId != null) it.familyId == familyId else (it.studentId == studentId && it.familyId == null)
         }
@@ -310,7 +434,7 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
     }
 
     fun needsPastDatePrompt(): Boolean =
-        cycleStartEpochDay < LocalDate.now().toEpochDay() && (studentId == 0L || cycleStartEpochDay != loadedCycleStart)
+        !archived && cycleStartEpochDay < LocalDate.now().toEpochDay() && (studentId == 0L || cycleStartEpochDay != loadedCycleStart)
 
     val saveStudentAction: (Boolean) -> Unit = { generatePast ->
         val finalCycle = tariffCycleIds.joinToString(",")
@@ -324,7 +448,8 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
                 notes = notes.trim(),
                 tariffCycle = finalCycle,
                 cycleStartEpochDay = cycleStartEpochDay,
-                activeCycle = activeCycle
+                activeCycle = activeCycle,
+                archived = archived
             ),
             slotDrafts.toList(),
             restartCycle,
@@ -390,6 +515,12 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
                         label = { Text(stringResource(R.string.notes_optional)) },
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (studentId != 0L) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text(text = stringResource(R.string.archive_student), modifier = Modifier.weight(1f))
+                            Switch(checked = archived, onCheckedChange = { archived = it })
+                        }
+                    }
                 }
             }
 
@@ -639,6 +770,22 @@ fun StudentEditScreen(viewModel: MainViewModel, studentId: Long, onDone: () -> U
 
     if (showSlotDialog) {
         SlotDialog(
+            warning = { slot ->
+                fun clashes(day: Int, start: Int, duration: Int) =
+                    day == slot.day && start < slot.start + slot.duration && slot.start < start + duration
+
+                // Another current student's weekly lesson, or one already listed here, at the same time.
+                val others = allStudents.filter { it.id != studentId && !it.archived }.associateBy { it.id }
+                val other = allSlots.firstOrNull { it.studentId in others && clashes(it.dayOfWeek, it.startMinutes, it.durationMinutes) }
+                val own = slotDrafts.firstOrNull { clashes(it.day, it.start, it.duration) }
+                when {
+                    other != null -> context.getString(
+                        R.string.overlap_warning, others[other.studentId]?.name ?: "?", formatTime(other.startMinutes)
+                    )
+                    own != null -> context.getString(R.string.overlap_warning, name.ifBlank { "?" }, formatTime(own.start))
+                    else -> null
+                }
+            },
             onDismiss = { showSlotDialog = false },
             onAddSlot = { slot ->
                 // The same day and time twice would be one lesson billed twice.
@@ -951,11 +1098,16 @@ private fun HolidayRangePickerDialog(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SlotDialog(onDismiss: () -> Unit, onAddSlot: (SlotDraft) -> Unit) {
+private fun SlotDialog(warning: (SlotDraft) -> String?, onDismiss: () -> Unit, onAddSlot: (SlotDraft) -> Unit) {
     val context = LocalContext.current
     var dayOfWeekValue by remember { mutableStateOf(1) }
     var startMinutes by remember { mutableStateOf(16 * 60) }
     var durationMinutesText by remember { mutableStateOf("60") }
+    val current = SlotDraft(
+        day = dayOfWeekValue,
+        start = startMinutes,
+        duration = (durationMinutesText.toIntOrNull() ?: 60).coerceAtLeast(5)
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -989,18 +1141,11 @@ private fun SlotDialog(onDismiss: () -> Unit, onAddSlot: (SlotDraft) -> Unit) {
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true
                 )
+                warning(current)?.let { Text(text = it, color = MaterialTheme.colorScheme.error) }
             }
         },
         confirmButton = {
-            TextButton(onClick = {
-                onAddSlot(
-                    SlotDraft(
-                        day = dayOfWeekValue,
-                        start = startMinutes,
-                        duration = (durationMinutesText.toIntOrNull() ?: 60).coerceAtLeast(5)
-                    )
-                )
-            }) { Text(stringResource(R.string.add)) }
+            TextButton(onClick = { onAddSlot(current) }) { Text(stringResource(R.string.add)) }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) } }
     )

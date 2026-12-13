@@ -16,7 +16,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): AppDao
 
     companion object {
-        const val VERSION = 14
+        const val VERSION = 15
         /** Oldest schema a migration path exists for (also used to validate imported backups). */
         const val MIN_SUPPORTED_VERSION = 8
         const val FILE_NAME = "tutoring_tracker.db"
@@ -39,7 +39,7 @@ abstract class AppDatabase : RoomDatabase() {
                         }
                     }
                 })
-                .addMigrations(migration8to9(context), migration9to10(), migration10to11(), migration11to12(), migration12to13(), migration13to14())
+                .addMigrations(migration8to9(context), migration9to10(), migration10to11(), migration11to12(), migration12to13(), migration13to14(), migration14to15())
                 // Only truly ancient development schemas may be wiped. A newer or unknown version now fails
                 // loudly instead of silently erasing the user's data.
                 .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5, 6, 7)
@@ -122,6 +122,30 @@ abstract class AppDatabase : RoomDatabase() {
                     "UPDATE Lesson SET paid = 1 WHERE status = 'DONE' AND paid = 0 AND packageId IS NULL " +
                         "AND amountDue > 0 AND amountPaid >= amountDue"
                 )
+            }
+        }
+
+        private fun migration14to15() = object : Migration(14, 15) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE Lesson ADD COLUMN credits REAL NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE Lesson ADD COLUMN notes TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE Student ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE StudentPackage ADD COLUMN usedCredits REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE StudentPackage ADD COLUMN creditApplied REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE StudentPackage ADD COLUMN cashPaid REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE StudentDebit ADD COLUMN creditApplied REAL NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE StudentDebit ADD COLUMN cashPaid REAL NOT NULL DEFAULT 0")
+                db.execSQL("UPDATE StudentPackage SET usedCredits = usedLessons")
+                // Money is kept to the cent: clear any rounding drift left by earlier versions.
+                db.execSQL(
+                    "UPDATE Lesson SET rateAmount = ROUND(rateAmount, 2), amountDue = ROUND(amountDue, 2), " +
+                        "amountPaid = ROUND(amountPaid, 2), creditApplied = ROUND(creditApplied, 2)"
+                )
+                db.execSQL("UPDATE Tariff SET amount = ROUND(amount, 2)")
+                db.execSQL("UPDATE StudentPackage SET totalPaid = ROUND(totalPaid, 2)")
+                db.execSQL("UPDATE StudentDebit SET amount = ROUND(amount, 2)")
+                db.execSQL("UPDATE AdvancePayment SET amount = ROUND(amount, 2)")
+                db.execSQL("UPDATE PaymentLog SET amount = ROUND(amount, 2)")
             }
         }
 

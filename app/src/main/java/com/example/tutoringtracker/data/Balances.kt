@@ -19,7 +19,7 @@ data class ScopeBalance(
     val credit: Double,
 ) {
     val due: Double
-        get() = round2(unpaidLessons.sumOf { it.remaining() } + unpaidPackagesTotal() + debits.sumOf { it.amount })
+        get() = round2(unpaidLessons.sumOf { it.remaining() } + unpaidPackages.sumOf { it.remaining() } + debits.sumOf { it.remaining() })
 
     /** What is really still to collect once the available credit is used. */
     val net: Double get() = round2((due - credit).coerceAtLeast(0.0))
@@ -27,8 +27,6 @@ data class ScopeBalance(
     /** Credit left over after covering everything due. */
     @Suppress("unused")
     val creditLeft: Double get() = round2((credit - due).coerceAtLeast(0.0))
-
-    private fun unpaidPackagesTotal(): Double = unpaidPackages.sumOf { it.totalPaid }
 }
 
 object BalanceCalculator {
@@ -57,10 +55,13 @@ object BalanceCalculator {
         val keys = LinkedHashSet<String>()
         val lessonsBy = unpaidLessons.asSequence().filter { it.packageId == null }.groupBy { keyOfStudent(it.studentId) }
         val debitsBy = debits.asSequence().filter { !it.paid }.groupBy { keyOfStudent(it.studentId) }
-        val packagesBy = packages.asSequence().filter { !it.paid }.groupBy { p ->
+        fun keyOfPackage(p: StudentPackage): String? {
             val fam = p.familyId ?: studentsById[p.studentId]?.familyId
-            if (fam != null) scopeKey(fam, p.studentId) else keyOfStudent(p.studentId)
+            return if (fam != null) scopeKey(fam, p.studentId) else keyOfStudent(p.studentId)
         }
+        val packagesBy = packages.asSequence().filter { !it.paid }.groupBy { keyOfPackage(it) }
+        val spentOnPackages = packages.groupBy { keyOfPackage(it) }
+        val spentOnDebits = debits.groupBy { keyOfStudent(it.studentId) }
         val advanceBy = advances.groupBy { keyOfStudent(it.studentId) }
         val spentBy = creditPaidLessons.groupBy { keyOfStudent(it.studentId) }
 
@@ -80,8 +81,11 @@ object BalanceCalculator {
                 unpaidLessons = lessonsBy[key].orEmpty().sortedWith(compareBy({ it.epochDay }, { it.startMinutes })),
                 unpaidPackages = packagesBy[key].orEmpty(),
                 debits = debitsBy[key].orEmpty(),
-                credit = round2(advanceBy[key].orEmpty().sumOf { it.amount } - spentBy[key].orEmpty().sumOf { it.creditApplied })
-                    .coerceAtLeast(0.0),
+                credit = round2(
+                    advanceBy[key].orEmpty().sumOf { it.amount } - spentBy[key].orEmpty().sumOf { it.creditApplied } -
+                        spentOnPackages[key].orEmpty().sumOf { it.creditApplied } -
+                        spentOnDebits[key].orEmpty().sumOf { it.creditApplied }
+                ).coerceAtLeast(0.0),
             )
         }
     }

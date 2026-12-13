@@ -12,6 +12,40 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface AppDao {
 
+    // ----- Bulk restore (undo) -----
+    @Insert
+    suspend fun insertTariffs(rows: List<Tariff>)
+
+    @Insert
+    suspend fun insertFamilies(rows: List<Family>)
+
+    @Insert
+    suspend fun insertStudents(rows: List<Student>)
+
+    @Insert
+    suspend fun insertSlots(rows: List<WeeklySlot>)
+
+    @Insert
+    suspend fun insertLessons(rows: List<Lesson>)
+
+    @Insert
+    suspend fun insertPackages(rows: List<StudentPackage>)
+
+    @Insert
+    suspend fun insertAdvances(rows: List<AdvancePayment>)
+
+    @Insert
+    suspend fun insertDebits(rows: List<StudentDebit>)
+
+    @Insert
+    suspend fun insertHolidays(rows: List<Holiday>)
+
+    @Insert
+    suspend fun insertPayments(rows: List<PaymentLog>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertDeletedSlots(rows: List<DeletedSlotLesson>)
+
     // ----- Tariffs -----
     @Query("SELECT * FROM Tariff ORDER BY name")
     fun tariffs(): Flow<List<Tariff>>

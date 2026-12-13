@@ -120,7 +120,7 @@
     <string name="mark_scheduled">Mark as scheduled</string>
     <string name="mark_skipped">Mark as skipped</string>
     <string name="not_completed">Not Completed</string>
-    <string name="package_active">Active (%1$d/%2$d used — %3$d remaining)</string>
+    <string name="package_active">Active (%1$s/%2$s used — %3$s remaining)</string>
     <string name="package_exhausted">Completed / Exhausted</string>
     <string name="type_delete_confirm">Type \'DELETE\' to confirm</string>
 
@@ -160,7 +160,7 @@
     <string name="no_payments">No payments recorded yet.</string>
     <string name="package_credits">Active Package Credits</string>
     <string name="purchase_package">Purchase Package</string>
-    <string name="package_status">%1$d / %2$d lessons used</string>
+    <string name="package_status">%1$s / %2$s lessons used</string>
     <plurals name="lessons_count">
         <item quantity="one">%d lesson</item>
         <item quantity="other">%d lessons</item>
@@ -231,7 +231,7 @@
     <string name="siblings_suffix">(Siblings)</string>
     <string name="unpaid_package_title">Unpaid package</string>
     <string name="unpaid_packages_title">Unpaid packages</string>
-    <string name="unpaid_package_status">Unpaid package (%1$d/%2$d used)</string>
+    <string name="unpaid_package_status">Unpaid package (%1$s/%2$s used)</string>
     <string name="manual_debit">Manual debit</string>
     <string name="tariff_label">Tariff: %1$s</string>
     <string name="select_tariff">Select tariff</string>
@@ -315,7 +315,7 @@
     <string name="select_package">Select package</string>
     <string name="save_as_tariff">Save as Tariff</string>
     <string name="active_package_present">📦 Active Package Present</string>
-    <string name="package_status_details">• %1$s: %2$d/%3$d used (%4$d remaining)</string>
+    <string name="package_status_details">• %1$s: %2$s/%3$s used (%4$s remaining)</string>
     <string name="package_auto_deduct_note">↳ This lesson will automatically deduct 1 credit from the current package (no new package payment needed).</string>
     <string name="package_active_warning">⚠️ Note: You selected a package tariff while an active package already exists. This will purchase a NEW package.</string>
     <string name="not_in_package">Not in a package</string>
@@ -326,11 +326,32 @@
     <string name="covered_by_format">Covered by: %1$s</string>
     <string name="package_billing_status_title">Package &amp; Billing Status</string>
     <string name="covered_by_package_label">Covered by Package: %1$s</string>
-    <string name="package_lessons_progress">%1$d / %2$d lessons used (%3$d remaining)</string>
+    <string name="package_lessons_progress">%1$s / %2$s lessons used (%3$s remaining)</string>
     <string name="purchasing_new_package_title">📦 Package tariff</string>
     <string name="purchasing_new_package_desc">To start a new %1$d-lesson package, tick Paid and Entire package. Paid alone records only this lesson.</string>
     <string name="available_packages_title">📦 Available Active Packages</string>
     <string name="deduct_from_this_package">Deduct 1 credit</string>
     <string name="individual_lesson_title">👤 Individual Standalone Lesson</string>
     <string name="individual_lesson_desc">Billed normally as a standard/custom hourly or per-lesson charge.</string>
+    <string name="credit_used_by_package">Credit used by a deleted package</string>
+    <string name="makeup_for">Makeup for %1$s</string>
+    <string name="family_manage">Manage families</string>
+    <string name="family_delete_confirm">Delete the family \'%1$s\'? Its students and their lessons stay. A shared package goes to whoever bought it.</string>
+    <string name="undo_deleted">Deleted</string>
+    <string name="lesson_credits">Package credits used</string>
+    <string name="time_taken">There is already a lesson at that time.</string>
+    <string name="agenda_empty">No lessons in the next 30 days.</string>
+    <string name="auto_backup_title">Automatic backup</string>
+    <string name="auto_backup_desc">Saves a copy every day to a folder you choose and keeps the last 7.</string>
+    <string name="auto_backup_choose">Choose folder</string>
+    <string name="auto_backup_stop">Turn off</string>
+    <string name="auto_backup_off">Off</string>
+    <string name="auto_backup_never">On. No backup made yet.</string>
+    <string name="auto_backup_on">On. Last backup: %1$s</string>
+    <string name="auto_backup_failed">The backup could not be written to that folder.</string>
+    <string name="export_ics_ok">Calendar exported</string>
+    <string name="export_ics_failed">Calendar export failed</string>
+    <string name="ics_summary">Lesson: %1$s</string>
+    <string name="whatsapp_missing">Could not open WhatsApp.</string>
+    <string name="undo_payment">Payment recorded</string>
 </resources>

@@ -1,6 +1,13 @@
 package com.example.tutoringtracker.ui
 
 import android.app.Application
+import android.net.Uri
+import com.example.tutoringtracker.R
+import com.example.tutoringtracker.data.AutoBackup
+import com.example.tutoringtracker.data.buildIcs
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withContext
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.tutoringtracker.data.AdvancePayment
@@ -153,8 +160,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (id == null) flowOf<Lesson?>(null) else repo.lessonFlow(id)
     }.asState(null)
 
+    // ---- Undo: offered after marking something paid or deleting it ----
+    class UndoOffer(val message: Int, val point: Repository.UndoPoint)
+
+    val undoOffer = MutableStateFlow<UndoOffer?>(null)
+
+    private fun undoable(message: Int, action: suspend (Repository) -> Unit) = viewModelScope.launch {
+        val repo = repository
+        val point = repo.undoPoint()
+        action(repo)
+        if (repo.canUndo(point)) undoOffer.value = UndoOffer(message, point)
+    }
+
+    fun undo(offer: UndoOffer) = viewModelScope.launch { repository.undo(offer.point) }
+
+    fun undoShown(offer: UndoOffer) {
+        if (undoOffer.value === offer) undoOffer.value = null
+    }
+
     // Actions
-    fun refresh() = viewModelScope.launch { repository.generateLessons() }
+    fun receivePayment(studentId: Long, amount: Double, note: String) =
+        undoable(R.string.undo_payment) { it.receivePayment(studentId, amount, note) }
+
+    fun markDebitPaid(debit: StudentDebit) =
+        undoable(R.string.undo_marked_paid) { it.saveDebit(debit.copy(paid = true)) }
+
+    fun rescheduleLesson(id: Long, day: Long, start: Int, onResult: (Boolean) -> Unit) =
+        viewModelScope.launch { onResult(repository.rescheduleLesson(id, day, start)) }
+
+    fun bookMakeup(id: Long, day: Long, start: Int, onResult: (Boolean) -> Unit) =
+        viewModelScope.launch { onResult(repository.bookMakeup(id, day, start)) }
+
+    fun chooseBackupFolder(folder: Uri?, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+        val context = getApplication<Application>()
+        AutoBackup.setFolder(context, folder)
+        onResult(folder == null || AutoBackup.run(context))
+    }
+
+    fun exportCalendar(uri: Uri, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+        val context = getApplication<Application>()
+        val repo = repository
+        val ok = withContext(Dispatchers.IO) {
+            try {
+                val names = repo.students.first().associate { it.id to it.name }
+                val text = buildIcs(repo.allLessons.first(), names) { context.getString(R.string.ics_summary, it) }
+                val out = context.contentResolver.openOutputStream(uri, "wt")
+                out?.use { it.write(text.toByteArray()) }
+                out != null
+            } catch (_: Exception) {
+                false
+            }
+        }
+        onResult(ok)
+    }
+    fun refresh() = viewModelScope.launch {
+        repository.generateLessons()
+        // Some phones delay background work, so opening the app also makes today's copy if it is missing.
+        val context = getApplication<Application>()
+        if (AutoBackup.isDue(context)) AutoBackup.run(context)
+    }
 
     suspend fun getStudent(id: Long) = repository.student(id)
     suspend fun getFamily(id: Long) = repository.family(id)
@@ -183,7 +247,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.saveStudentWithPackages(student, slots, restartCycle, generatePastLessons, packagePaidMap, holidays)
     }
 
-    fun deleteStudent(id: Long) = viewModelScope.launch { repository.deleteStudent(id) }
+    fun deleteStudent(id: Long) = undoable(R.string.undo_deleted) { it.deleteStudent(id) }
 
     fun saveFamily(family: Family, onCreated: (Long) -> Unit = {}) {
         viewModelScope.launch {
@@ -191,18 +255,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onCreated(id)
         }
     }
-    fun deleteFamily(familyId: Long) = viewModelScope.launch { repository.deleteFamily(familyId) }
+    fun deleteFamily(familyId: Long) = undoable(R.string.undo_deleted) { it.deleteFamily(familyId) }
 
     fun saveAdvancePayment(payment: AdvancePayment) = viewModelScope.launch { repository.saveAdvancePayment(payment) }
     fun deleteAdvancePayment(payment: AdvancePayment) = viewModelScope.launch { repository.deleteAdvancePayment(payment) }
 
     fun saveDebit(debit: StudentDebit) = viewModelScope.launch { repository.saveDebit(debit) }
-    fun deleteDebit(debit: StudentDebit) = viewModelScope.launch { repository.deleteDebit(debit) }
-    fun markAllDebitsPaid(studentId: Long) = viewModelScope.launch { repository.markAllDebitsPaid(studentId) }
+    fun deleteDebit(debit: StudentDebit) = undoable(R.string.undo_deleted) { it.deleteDebit(debit) }
+    fun markAllDebitsPaid(studentId: Long) = undoable(R.string.undo_marked_paid) { it.markAllDebitsPaid(studentId) }
 
     fun savePackage(pkg: StudentPackage) = viewModelScope.launch { repository.savePackage(pkg) }
-    fun markPackagePaid(pkg: StudentPackage) = viewModelScope.launch { repository.markPackagePaid(pkg) }
-    fun deletePackage(pkg: StudentPackage) = viewModelScope.launch { repository.deletePackage(pkg) }
+    fun markPackagePaid(pkg: StudentPackage) = undoable(R.string.undo_marked_paid) { it.markPackagePaid(pkg) }
+    fun deletePackage(pkg: StudentPackage) = undoable(R.string.undo_deleted) { it.deletePackage(pkg) }
     fun setPackageInvalid(pkg: StudentPackage, invalid: Boolean) =
         viewModelScope.launch { repository.setPackageInvalid(pkg, invalid) }
 
@@ -220,9 +284,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         status: LessonStatus,
         paid: Boolean,
         payEntirePackage: Boolean = false,
-        receivedAmount: Double? = null
+        receivedAmount: Double? = null,
+        credits: Double = 1.0,
+        notes: String = ""
     ) = viewModelScope.launch {
-        repository.createAdHocLesson(studentId, epochDay, startMinutes, durationMinutes, rateAmount, rateType, tariffId, status, paid, payEntirePackage, receivedAmount)
+        repository.createAdHocLesson(
+            studentId, epochDay, startMinutes, durationMinutes, rateAmount, rateType, tariffId, status, paid,
+            payEntirePackage, receivedAmount, credits, notes
+        )
     }
 
     fun closeLesson(
@@ -233,20 +302,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         tariffId: Long?,
         paid: Boolean,
         payEntirePackage: Boolean = false,
-        receivedAmount: Double? = null
-    ) = viewModelScope.launch {
-        repository.closeLesson(id, status, rate, type, tariffId, paid, payEntirePackage, receivedAmount)
+        receivedAmount: Double? = null,
+        credits: Double? = null,
+        notes: String? = null
+    ) {
+        val save: suspend (Repository) -> Unit = {
+            it.closeLesson(id, status, rate, type, tariffId, paid, payEntirePackage, receivedAmount, credits, notes)
+        }
+        // Undo is offered when this save is what marks the lesson as paid, not when it only edits a paid one.
+        val newlyPaid = paid && openLesson.value?.takeIf { it.id == id }?.paid != true
+        if (newlyPaid) undoable(R.string.undo_marked_paid, save) else viewModelScope.launch { save(repository) }
     }
 
-    fun assignLessonToPackage(lessonId: Long, packageId: Long?) =
-        viewModelScope.launch { repository.assignLessonToPackage(lessonId, packageId) }
+    fun assignLessonToPackage(lessonId: Long, packageId: Long?, credits: Double? = null) =
+        viewModelScope.launch { repository.assignLessonToPackage(lessonId, packageId, credits) }
 
-    fun deleteLesson(id: Long) = viewModelScope.launch { repository.deleteLesson(id) }
-    fun deletePayment(payment: PaymentLog) = viewModelScope.launch { repository.deletePayment(payment) }
+    fun deleteLesson(id: Long) = undoable(R.string.undo_lesson_deleted) { it.deleteLesson(id) }
+    fun deletePayment(payment: PaymentLog) = undoable(R.string.undo_deleted) { it.deletePayment(payment) }
     fun clearAllData() = viewModelScope.launch { repository.clearAllData() }
 
-    fun markAllPaid(studentId: Long) = viewModelScope.launch { repository.markAllPaid(studentId) }
-    fun markAllFamilyPaid(familyId: Long) = viewModelScope.launch { repository.markAllFamilyPaid(familyId) }
+    fun markAllPaid(studentId: Long) = undoable(R.string.undo_marked_paid) { it.markAllPaid(studentId) }
+    fun markAllFamilyPaid(familyId: Long) = undoable(R.string.undo_marked_paid) { it.markAllFamilyPaid(familyId) }
 
     /** [onSaved] receives the id of the saved tariff (so a tariff created in the student editor can be added to the cycle). */
     fun saveTariff(tariff: Tariff, onSaved: (Long) -> Unit = {}) {
@@ -255,7 +331,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             onSaved(id)
         }
     }
-    fun deleteTariff(tariff: Tariff) = viewModelScope.launch { repository.deleteTariff(tariff) }
+    fun deleteTariff(tariff: Tariff) = undoable(R.string.undo_deleted) { it.deleteTariff(tariff) }
 
     fun exportBackup(uri: android.net.Uri, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {

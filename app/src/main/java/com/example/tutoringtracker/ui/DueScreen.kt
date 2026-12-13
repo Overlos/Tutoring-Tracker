@@ -20,7 +20,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -42,7 +41,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.tutoringtracker.R
-import com.example.tutoringtracker.data.AdvancePayment
 import com.example.tutoringtracker.data.BalanceCalculator
 import com.example.tutoringtracker.data.PaymentLog
 import com.example.tutoringtracker.data.RateType
@@ -50,6 +48,7 @@ import com.example.tutoringtracker.data.Student
 import com.example.tutoringtracker.data.StudentDebit
 import com.example.tutoringtracker.data.StudentPackage
 import com.example.tutoringtracker.data.Tariff
+import com.example.tutoringtracker.data.formatCredits
 import com.example.tutoringtracker.data.formatCurrency
 import com.example.tutoringtracker.data.formatDateLabel
 import com.example.tutoringtracker.data.remaining
@@ -143,7 +142,7 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
                         OutlinedButton(onClick = { showPaymentDialog = true }) {
-                            Text(stringResource(R.string.record_payment))
+                            Text(stringResource(R.string.receive_payment))
                         }
                         OutlinedButton(onClick = { showPackageDialog = true }) {
                             Text(stringResource(R.string.purchase_package))
@@ -185,9 +184,9 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
                     title = ownerName,
                     subtitle = stringResource(
                         R.string.join_dot, tariffName,
-                        stringResource(R.string.unpaid_package_status, pkg.usedLessons, pkg.totalLessons)
+                        stringResource(R.string.unpaid_package_status, formatCredits(pkg.usedCredits), pkg.totalLessons)
                     ),
-                    amount = formatCurrency(pkg.totalPaid),
+                    amount = formatCurrency(pkg.remaining()),
                     onAction = { viewModel.markPackagePaid(pkg) },
                     actionLabel = stringResource(R.string.paid)
                 )
@@ -215,7 +214,7 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
                     title = ownerName,
                     subtitle = stringResource(
                         R.string.join_dot, tariffName,
-                        stringResource(R.string.package_status, pkg.usedLessons, pkg.totalLessons)
+                        stringResource(R.string.package_status, formatCredits(pkg.usedCredits), pkg.totalLessons)
                     ),
                     amount = formatCurrency(pkg.totalPaid),
                     onAction = { packageToDelete = pkg },
@@ -238,8 +237,8 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
                 CardRow(
                     title = studentNames[debit.studentId] ?: "?",
                     subtitle = debit.note.ifBlank { stringResource(R.string.manual_debit) },
-                    amount = formatCurrency(debit.amount),
-                    onAction = { viewModel.saveDebit(debit.copy(paid = true)) },
+                    amount = formatCurrency(debit.remaining()),
+                    onAction = { viewModel.markDebitPaid(debit) },
                     actionLabel = stringResource(R.string.paid)
                 )
             }
@@ -315,15 +314,12 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
     }
 
     if (showPaymentDialog) {
-        UnifiedPaymentDialog(
+        ReceivePaymentDialog(
             students = students,
+            balances = balances,
             onDismiss = { showPaymentDialog = false },
-            onSaveAdvance = { payment ->
-                viewModel.saveAdvancePayment(payment)
-                showPaymentDialog = false
-            },
-            onSaveAdHoc = { debit ->
-                viewModel.saveDebit(debit)
+            onConfirm = { studentId, amount, note ->
+                viewModel.receivePayment(studentId, amount, note)
                 showPaymentDialog = false
             }
         )
@@ -342,7 +338,7 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
 
     if (showPackageDialog) {
         PackagePurchaseDialog(
-            students = students,
+            students = students.filterNot { it.archived },
             tariffs = tariffs,
             onDismiss = { showPackageDialog = false },
             onSave = { pkg ->
@@ -544,7 +540,6 @@ private fun PackagePurchaseDialog(
                             familyId = selectedStudent?.familyId,
                             tariffId = selectedTariffId,
                             totalLessons = parsedLessons,
-                            usedLessons = 0,
                             totalPaid = parsedAmount ?: 0.0,
                             epochDay = LocalDate.now().toEpochDay(),
                             active = true,
@@ -569,10 +564,12 @@ private fun DebitDialog(
     var selectedStudentId by remember { mutableStateOf(students.firstOrNull()?.id ?: 0L) }
     var amountText by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var isPaid by remember { mutableStateOf(false) }
     var showStudentMenu by remember { mutableStateOf(false) }
 
     val parsedAmount = amountText.replace(',', '.').toDoubleOrNull()
     val selectedStudentName = students.firstOrNull { it.id == selectedStudentId }?.name ?: stringResource(R.string.select_student)
+    val chargeName = stringResource(R.string.adhoc_charge)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -606,6 +603,10 @@ private fun DebitDialog(
                     label = { Text(stringResource(R.string.advance_note_hint)) },
                     modifier = Modifier.fillMaxWidth()
                 )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = isPaid, onCheckedChange = { isPaid = it })
+                    Text(stringResource(R.string.mark_paid_immediately))
+                }
             }
         },
         confirmButton = {
@@ -617,120 +618,10 @@ private fun DebitDialog(
                             studentId = selectedStudentId,
                             amount = parsedAmount ?: 0.0,
                             epochDay = LocalDate.now().toEpochDay(),
-                            note = note.trim(),
-                            paid = false
+                            note = note.trim().ifBlank { chargeName },
+                            paid = isPaid
                         )
                     )
-                }
-            ) { Text(stringResource(R.string.save)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        }
-    )
-}
-
-@Composable
-private fun UnifiedPaymentDialog(
-    students: List<Student>,
-    onDismiss: () -> Unit,
-    onSaveAdvance: (AdvancePayment) -> Unit,
-    onSaveAdHoc: (StudentDebit) -> Unit
-) {
-    var selectedStudentId by remember { mutableStateOf(students.firstOrNull()?.id ?: 0L) }
-    var isAdvanceCredit by remember { mutableStateOf(true) }
-    var amountText by remember { mutableStateOf("") }
-    var note by remember { mutableStateOf("") }
-    var isPaid by remember { mutableStateOf(true) }
-    var showStudentMenu by remember { mutableStateOf(false) }
-
-    val parsedAmount = amountText.replace(',', '.').toDoubleOrNull()
-    val selectedStudentName = students.firstOrNull { it.id == selectedStudentId }?.name ?: stringResource(R.string.select_student)
-    val chargeName = stringResource(R.string.adhoc_charge)
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.record_payment)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box {
-                    OutlinedButton(onClick = { showStudentMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.student_label, selectedStudentName))
-                    }
-                    DropdownMenu(expanded = showStudentMenu, onDismissRequest = { showStudentMenu = false }) {
-                        students.forEach { student ->
-                            DropdownMenuItem(
-                                text = { Text(student.name) },
-                                onClick = { selectedStudentId = student.id; showStudentMenu = false }
-                            )
-                        }
-                    }
-                }
-
-                Text(stringResource(R.string.payment_type), style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = isAdvanceCredit,
-                        onClick = { isAdvanceCredit = true },
-                        label = { Text(stringResource(R.string.advance_credit)) }
-                    )
-                    FilterChip(
-                        selected = !isAdvanceCredit,
-                        onClick = { isAdvanceCredit = false },
-                        label = { Text(stringResource(R.string.adhoc_charge)) }
-                    )
-                }
-
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text(stringResource(R.string.amount_eur)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                OutlinedTextField(
-                    value = note,
-                    onValueChange = { note = it },
-                    label = { Text(stringResource(R.string.advance_note_hint)) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                if (!isAdvanceCredit) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(checked = isPaid, onCheckedChange = { isPaid = it })
-                        Text(stringResource(R.string.mark_paid_immediately))
-                    }
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = selectedStudentId != 0L && parsedAmount != null && parsedAmount > 0,
-                onClick = {
-                    val amt = parsedAmount ?: 0.0
-                    if (isAdvanceCredit) {
-                        onSaveAdvance(
-                            AdvancePayment(
-                                studentId = selectedStudentId,
-                                amount = amt,
-                                epochDay = LocalDate.now().toEpochDay(),
-                                note = note.trim()
-                            )
-                        )
-                    } else {
-                        // A one-off charge is money owed, not a lesson that took place.
-                        onSaveAdHoc(
-                            StudentDebit(
-                                studentId = selectedStudentId,
-                                amount = amt,
-                                epochDay = LocalDate.now().toEpochDay(),
-                                note = note.trim().ifBlank { chargeName },
-                                paid = isPaid
-                            )
-                        )
-                    }
                 }
             ) { Text(stringResource(R.string.save)) }
         },

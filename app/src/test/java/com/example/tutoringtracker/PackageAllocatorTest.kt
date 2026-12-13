@@ -38,8 +38,8 @@ class PackageAllocatorTest {
         sorted.take(4).forEach { assertEquals(1L, r.packageOf[it.id]) }
         sorted.drop(4).take(4).forEach { assertEquals(2L, r.packageOf[it.id]) }
         sorted.drop(8).forEach { assertNull(r.packageOf[it.id]) }
-        assertEquals(4, r.usedPerPackage[1L])
-        assertEquals(4, r.usedPerPackage[2L])
+        assertEquals(4.0, r.usedPerPackage[1L])
+        assertEquals(4.0, r.usedPerPackage[2L])
     }
 
     @Test
@@ -52,7 +52,7 @@ class PackageAllocatorTest {
         )
         val r = PackageAllocator.allocate(lessons, listOf(pack(1)), families)
         assertEquals(mapOf(4L to 1L), r.packageOf)
-        assertEquals(1, r.usedPerPackage[1L])
+        assertEquals(1.0, r.usedPerPackage[1L])
     }
 
     @Test
@@ -101,7 +101,7 @@ class PackageAllocatorTest {
         (1..4).forEach { assertEquals(1L, r.packageOf[it.toLong()]) }
         assertEquals(2L, r.tariffPackageOf[5L])
         assertEquals(2L, r.tariffPackageOf[6L])
-        assertEquals(4, r.usedPerPackage[1L])
+        assertEquals(4.0, r.usedPerPackage[1L])
         assertNull(r.usedPerPackage[2L])
     }
 }

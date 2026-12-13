@@ -1,5 +1,8 @@
 package com.example.tutoringtracker.ui
 
+import android.content.Intent
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -55,12 +58,15 @@ import com.example.tutoringtracker.data.LessonStatus
 import com.example.tutoringtracker.data.StudentPackage
 import com.example.tutoringtracker.data.Tariff
 import com.example.tutoringtracker.data.canCover
+import com.example.tutoringtracker.data.creditsLeft
 import com.example.tutoringtracker.data.endDateTime
+import com.example.tutoringtracker.data.formatCredits
 import com.example.tutoringtracker.data.formatCurrency
 import com.example.tutoringtracker.data.formatDateLabel
 import com.example.tutoringtracker.data.formatTime
 import com.example.tutoringtracker.data.remaining
 import com.example.tutoringtracker.data.startDateTime
+import com.example.tutoringtracker.data.whatsappNumber
 import java.time.LocalDateTime
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -84,6 +90,7 @@ fun StudentDetailScreen(
     val activeStudent = allStudents.firstOrNull { it.id == studentId } ?: return
 
     var packageToDelete by remember { mutableStateOf<StudentPackage?>(null) }
+    var showShareMenu by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
     val res = context.resources
@@ -132,8 +139,8 @@ fun StudentDetailScreen(
         .filter { !isUpcoming(it) && (it.packageId == null || it.packageId !in shownPackageIds) }
         .sortedByDescending { it.startDateTime() }
 
-    // What this payer (the student, or the whole family) still owes, as a PDF to send.
-    fun shareStatement() {
+    // What this payer (the student, or the whole family) still owes: who it is and the lines to send.
+    fun statement(): Pair<String, List<String>> {
         val balance = BalanceCalculator.compute(
             students = allStudents,
             families = families,
@@ -152,16 +159,26 @@ fun StudentDetailScreen(
             lines.add(res.getString(R.string.statement_line, who + formatDateLabel(it.epochDay), formatCurrency(it.remaining())))
         }
         balance?.unpaidPackages?.forEach {
-            lines.add(res.getString(R.string.statement_package, it.totalLessons, formatCurrency(it.totalPaid)))
+            lines.add(res.getString(R.string.statement_package, it.totalLessons, formatCurrency(it.remaining())))
         }
         balance?.debits?.forEach {
             val label = it.note.ifBlank { res.getString(R.string.manual_debit) }
-            lines.add(res.getString(R.string.statement_line, label, formatCurrency(it.amount)))
+            lines.add(res.getString(R.string.statement_line, label, formatCurrency(it.remaining())))
         }
         val credit = balance?.credit ?: 0.0
         if (credit > 0.0) lines.add(res.getString(R.string.advance_credit_balance, formatCurrency(credit)))
         lines.add(res.getString(R.string.statement_total, formatCurrency(balance?.net ?: 0.0)))
-        shareStatementPdf(context, name, lines)
+        return name to lines
+    }
+
+    fun sendWhatsApp() {
+        val text = statement().second.joinToString("\n")
+        val link = "https://wa.me/${whatsappNumber(activeStudent.phone)}?text=${Uri.encode(text)}"
+        try {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
+        } catch (_: Exception) {
+            Toast.makeText(context, R.string.whatsapp_missing, Toast.LENGTH_LONG).show()
+        }
     }
 
     Scaffold(
@@ -174,8 +191,27 @@ fun StudentDetailScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = { shareStatement() }) {
-                        Icon(Icons.Default.Share, contentDescription = stringResource(R.string.share_statement))
+                    Box {
+                        IconButton(onClick = { showShareMenu = true }) {
+                            Icon(Icons.Default.Share, contentDescription = stringResource(R.string.share_statement))
+                        }
+                        DropdownMenu(expanded = showShareMenu, onDismissRequest = { showShareMenu = false }) {
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.share_statement)) },
+                                onClick = {
+                                    showShareMenu = false
+                                    val (name, lines) = statement()
+                                    shareStatementPdf(context, name, lines)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(stringResource(R.string.send_whatsapp)) },
+                                onClick = {
+                                    showShareMenu = false
+                                    sendWhatsApp()
+                                }
+                            )
+                        }
                     }
                     IconButton(onClick = onEdit) {
                         Icon(Icons.Default.Edit, contentDescription = stringResource(R.string.edit_student))
@@ -270,7 +306,10 @@ fun StudentDetailScreen(
                             val statusStr = when {
                                 !pkg.active -> stringResource(R.string.package_exhausted)
                                 pkg.invalidFromEpochDay != null -> stringResource(R.string.package_not_valid)
-                                else -> stringResource(R.string.package_active, pkg.usedLessons, pkg.totalLessons, pkg.totalLessons - pkg.usedLessons)
+                                else -> stringResource(
+                                    R.string.package_active, formatCredits(pkg.usedCredits), pkg.totalLessons,
+                                    formatCredits(pkg.creditsLeft)
+                                )
                             }
                             Text(text = stringResource(R.string.status_line, statusStr), style = MaterialTheme.typography.bodyMedium)
                             if (!pkg.paid) {
@@ -434,6 +473,15 @@ fun LessonRowItem(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
+                if (lesson.notes.isNotBlank()) {
+                    Text(
+                        text = lesson.notes,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.outline,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
                 if (isUpcoming) {
                     LessonBadge(
                         text = stringResource(R.string.badge_upcoming),
@@ -462,7 +510,7 @@ fun LessonRowItem(
                     )
                     // Packages that can really pay this lesson: otherwise choosing one would do nothing.
                     val choices = packages.filter {
-                        it.id != lesson.packageId && it.usedLessons < it.totalLessons && it.canCover(lesson.epochDay)
+                        it.id != lesson.packageId && it.creditsLeft >= lesson.credits && it.canCover(lesson.epochDay)
                     }
                     if (isHeld || needsConfirm) {
                         if (coveredByPackage) {
@@ -534,7 +582,7 @@ fun LessonRowItem(
     if (showPackageSelector) {
         PackageSelectorDialog(
             packages = packages.filter {
-                it.id != lesson.packageId && it.usedLessons < it.totalLessons && it.canCover(lesson.epochDay)
+                it.id != lesson.packageId && it.creditsLeft >= lesson.credits && it.canCover(lesson.epochDay)
             },
             tariffs = tariffs,
             onDismiss = { showPackageSelector = false },
@@ -567,7 +615,7 @@ private fun PackageSelectorDialog(
                         Column(modifier = Modifier.fillMaxWidth()) {
                             Text(text = "$tariffName · ${formatDateLabel(pkg.epochDay)}")
                             Text(
-                                text = stringResource(R.string.package_status, pkg.usedLessons, pkg.totalLessons),
+                                text = stringResource(R.string.package_status, formatCredits(pkg.usedCredits), pkg.totalLessons),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.outline
                             )

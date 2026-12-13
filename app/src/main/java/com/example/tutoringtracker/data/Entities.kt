@@ -53,7 +53,9 @@ data class Student(
     val notes: String = "",
     val tariffCycle: String = "",
     val cycleStartEpochDay: Long = 0,
-    val activeCycle: Boolean = true
+    val activeCycle: Boolean = true,
+    /** An old student: history is kept, but no new weekly lessons are generated. */
+    val archived: Boolean = false
 )
 
 /** Recurring weekly slot. dayOfWeek: 1 = Monday ... 7 = Sunday (java.time). */
@@ -106,7 +108,10 @@ data class Lesson(
     /** Package that pays for this lesson (null = billed normally). Maintained by Repository.reconcilePackages(). */
     val packageId: Long? = null,
     /** The price of this upcoming lesson was chosen by hand: the tariff cycle must not overwrite it. */
-    val priceLocked: Boolean = false
+    val priceLocked: Boolean = false,
+    /** How many package credits this lesson uses when a package pays for it. */
+    val credits: Double = 1.0,
+    val notes: String = ""
 )
 
 /**
@@ -171,7 +176,11 @@ data class StudentDebit(
     val amount: Double,
     val note: String = "",
     val epochDay: Long,
-    val paid: Boolean = false
+    val paid: Boolean = false,
+    /** Part already covered by advance credit. */
+    val creditApplied: Double = 0.0,
+    /** Cash received towards it while it is not fully paid. */
+    val cashPaid: Double = 0.0
 )
 
 /**
@@ -207,14 +216,32 @@ data class StudentPackage(
     val familyId: Long? = null,
     val tariffId: Long,
     val totalLessons: Int = 4,
+    /** Old whole-number counter, kept only so the column stays; [usedCredits] is the real one. */
     val usedLessons: Int = 0,
     val totalPaid: Double,
     val epochDay: Long,
     val active: Boolean = true,
     val paid: Boolean = true,
     /** Lessons from this day on can no longer use the package (null = always valid). */
-    val invalidFromEpochDay: Long? = null
+    val invalidFromEpochDay: Long? = null,
+    val usedCredits: Double = 0.0,
+    /** Part of the price already covered by advance credit. */
+    val creditApplied: Double = 0.0,
+    /** Cash received towards the price while the package is not fully paid. */
+    val cashPaid: Double = 0.0
 )
+
+fun StudentPackage.remaining(): Double =
+    if (paid) 0.0 else round2((totalPaid - cashPaid - creditApplied).coerceAtLeast(0.0))
+
+fun StudentDebit.remaining(): Double =
+    if (paid) 0.0 else round2((amount - cashPaid - creditApplied).coerceAtLeast(0.0))
+
+val StudentPackage.creditsLeft: Double get() = (totalLessons - usedCredits).coerceAtLeast(0.0)
+
+/** "1", "1.5" - credits are counted in halves at most. */
+fun formatCredits(credits: Double): String =
+    if (credits % 1.0 == 0.0) credits.toInt().toString() else String.format(Locale.getDefault(), "%.1f", credits)
 
 /** True when a lesson on [day] may still take a credit from this package. */
 fun StudentPackage.canCover(day: Long): Boolean =

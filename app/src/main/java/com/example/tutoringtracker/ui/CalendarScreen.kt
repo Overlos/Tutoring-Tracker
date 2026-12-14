@@ -813,7 +813,8 @@ fun LessonDialog(
             Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(text = "${formatDateLabel(lesson.epochDay)} · ${formatTime(lesson.startMinutes)}–${formatTime(lesson.startMinutes + lesson.durationMinutes)}")
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Wraps: the three labels do not fit on one line of a narrow phone, above all in Italian.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(selected = mode == LessonStatus.DONE, onClick = { mode = LessonStatus.DONE }, label = { Text(stringResource(R.string.lesson_held)) })
                     FilterChip(selected = mode == LessonStatus.SCHEDULED, onClick = { mode = LessonStatus.SCHEDULED }, label = { Text(stringResource(R.string.mark_scheduled)) })
                     FilterChip(selected = isSkipped, onClick = { mode = LessonStatus.SKIPPED }, label = { Text(stringResource(R.string.skipped)) })

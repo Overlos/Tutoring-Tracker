@@ -160,6 +160,21 @@ data class Holiday(
     val endEpochDay: Long
 )
 
+/** The tutor's own time off: no weekly lessons for anyone on these days. */
+@Entity
+data class TeacherHoliday(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val startEpochDay: Long,
+    val endEpochDay: Long
+)
+
+/** A setting that belongs with the data, so that backups keep it. */
+@Entity
+data class AppSetting(
+    @PrimaryKey val name: String,
+    val value: String
+)
+
 /** Manual debit / previous unpaid lesson entry. */
 @Entity(
     foreignKeys = [ForeignKey(

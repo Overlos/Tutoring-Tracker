@@ -11,6 +11,7 @@ class DailyWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
     override suspend fun doWork(): Result = try {
         Repository(applicationContext).generateLessons()
         AutoBackup.run(applicationContext)
+        MorningSummary.schedule(applicationContext)
         Result.success()
     } catch (_: Exception) {
         Result.retry()

@@ -1,5 +1,6 @@
 package com.example.tutoringtracker.ui
 
+import android.app.TimePickerDialog
 import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,6 +23,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +36,8 @@ import androidx.compose.ui.unit.dp
 import com.example.tutoringtracker.R
 import com.example.tutoringtracker.data.AutoBackup
 import com.example.tutoringtracker.data.formatDateLabel
+import com.example.tutoringtracker.data.formatTime
+import com.example.tutoringtracker.notif.MorningSummary
 
 /** Name of the file proposed when exporting a backup (a file name, not UI text). */
 private const val BACKUP_FILE_NAME = "tutoring_tracker_backup.db"
@@ -45,6 +49,17 @@ fun SettingsScreen(viewModel: MainViewModel) {
     var backupFolder by remember { mutableStateOf(AutoBackup.folder(context)) }
     var lastBackupDay by remember { mutableStateOf(AutoBackup.lastDay(context)) }
     var lockEnabled by remember { mutableStateOf(AppLock.isEnabled(context)) }
+    var morningEnabled by remember { mutableStateOf(MorningSummary.isEnabled(context)) }
+    var morningMinutes by remember { mutableStateOf(MorningSummary.minutes(context)) }
+    val timeOff by viewModel.teacherHolidays.collectAsState()
+    val skipPublic by viewModel.skipPublicHolidays.collectAsState()
+    var showTimeOffPicker by remember { mutableStateOf(false) }
+
+    fun setMorning(enabled: Boolean, minutes: Int) {
+        morningEnabled = enabled
+        morningMinutes = minutes
+        MorningSummary.set(context, enabled, minutes)
+    }
 
     fun toast(message: Int, long: Boolean = false) =
         Toast.makeText(context, message, if (long) Toast.LENGTH_LONG else Toast.LENGTH_SHORT).show()
@@ -127,6 +142,54 @@ fun SettingsScreen(viewModel: MainViewModel) {
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(text = stringResource(R.string.time_off_title), style = MaterialTheme.typography.titleMedium)
+                    Text(text = stringResource(R.string.time_off_desc), style = MaterialTheme.typography.bodyMedium)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(text = stringResource(R.string.skip_public_holidays), modifier = Modifier.weight(1f))
+                        Switch(checked = skipPublic, onCheckedChange = { viewModel.setSkipPublicHolidays(it) })
+                    }
+                    if (timeOff.isEmpty()) {
+                        Text(text = stringResource(R.string.time_off_none), style = MaterialTheme.typography.bodySmall)
+                    }
+                    timeOff.forEach { holiday ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${formatDateLabel(holiday.startEpochDay)} → ${formatDateLabel(holiday.endEpochDay)}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { viewModel.deleteTeacherHoliday(holiday) }) {
+                                Text(stringResource(R.string.delete))
+                            }
+                        }
+                    }
+                    OutlinedButton(onClick = { showTimeOffPicker = true }) { Text(stringResource(R.string.time_off_add)) }
+                }
+            }
+        }
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(text = stringResource(R.string.morning_title), style = MaterialTheme.typography.titleMedium)
+                            Text(text = stringResource(R.string.morning_desc), style = MaterialTheme.typography.bodyMedium)
+                        }
+                        Switch(checked = morningEnabled, onCheckedChange = { setMorning(it, morningMinutes) })
+                    }
+                    if (morningEnabled) {
+                        OutlinedButton(onClick = {
+                            TimePickerDialog(
+                                context, { _, hour, minute -> setMorning(true, hour * 60 + minute) },
+                                morningMinutes / 60, morningMinutes % 60, true
+                            ).show()
+                        }) { Text(stringResource(R.string.morning_time, formatTime(morningMinutes))) }
+                    }
+                }
+            }
+        }
+        item {
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(text = stringResource(R.string.auto_backup_title), style = MaterialTheme.typography.titleMedium)
                     Text(text = stringResource(R.string.auto_backup_desc), style = MaterialTheme.typography.bodyMedium)
                     Text(
@@ -194,6 +257,16 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 }
             }
         }
+    }
+
+    if (showTimeOffPicker) {
+        HolidayRangePickerDialog(
+            onDismiss = { showTimeOffPicker = false },
+            onConfirm = { start, end ->
+                viewModel.addTeacherHoliday(start, end)
+                showTimeOffPicker = false
+            }
+        )
     }
 
     if (showClearDataDialog) {

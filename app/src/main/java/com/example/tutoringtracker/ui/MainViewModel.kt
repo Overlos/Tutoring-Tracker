@@ -5,6 +5,8 @@ import android.net.Uri
 import com.example.tutoringtracker.R
 import com.example.tutoringtracker.data.AutoBackup
 import com.example.tutoringtracker.data.buildIcs
+import com.example.tutoringtracker.data.buildIncomeCsv
+import com.example.tutoringtracker.data.TeacherHoliday
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -63,6 +65,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val advancePayments = _repositoryFlow.flatMapLatest { it.advancePayments }.asState(emptyList())
     @OptIn(ExperimentalCoroutinesApi::class)
     val holidays = _repositoryFlow.flatMapLatest { it.holidays }.asState(emptyList())
+
+    val teacherHolidays = _repositoryFlow.flatMapLatest { it.teacherHolidays }.asState(emptyList())
+
+    val skipPublicHolidays = _repositoryFlow.flatMapLatest { it.skipPublicHolidays }.asState(false)
     @OptIn(ExperimentalCoroutinesApi::class)
     val studentDebits = _repositoryFlow.flatMapLatest { it.studentDebits }.asState(emptyList())
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -195,6 +201,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val context = getApplication<Application>()
         AutoBackup.setFolder(context, folder)
         onResult(folder == null || AutoBackup.run(context))
+    }
+
+    fun addTeacherHoliday(start: Long, end: Long) =
+        viewModelScope.launch { repository.addTeacherHoliday(TeacherHoliday(startEpochDay = start, endEpochDay = end)) }
+
+    fun deleteTeacherHoliday(holiday: TeacherHoliday) =
+        undoable(R.string.undo_deleted) { it.deleteTeacherHoliday(holiday) }
+
+    fun setSkipPublicHolidays(skip: Boolean) = viewModelScope.launch { repository.setSkipPublicHolidays(skip) }
+
+    fun exportIncome(uri: Uri, year: Int, onResult: (Boolean) -> Unit) = viewModelScope.launch {
+        val context = getApplication<Application>()
+        val repo = repository
+        val ok = withContext(Dispatchers.IO) {
+            try {
+                val names = repo.students.first().associate { it.id to it.name }
+                val headers = listOf(R.string.csv_date, R.string.csv_student, R.string.csv_description, R.string.csv_amount)
+                    .map { context.getString(it) }
+                val text = buildIncomeCsv(repo.payments.first(), names, year, headers, context.getString(R.string.csv_total))
+                val out = context.contentResolver.openOutputStream(uri, "wt")
+                out?.use { it.write(text.toByteArray()) }
+                out != null
+            } catch (_: Exception) {
+                false
+            }
+        }
+        onResult(ok)
     }
 
     fun exportCalendar(uri: Uri, onResult: (Boolean) -> Unit) = viewModelScope.launch {

@@ -1,8 +1,5 @@
 package com.example.tutoringtracker.ui
 
-import android.content.Intent
-import android.net.Uri
-import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -66,7 +63,6 @@ import com.example.tutoringtracker.data.formatDateLabel
 import com.example.tutoringtracker.data.formatTime
 import com.example.tutoringtracker.data.remaining
 import com.example.tutoringtracker.data.startDateTime
-import com.example.tutoringtracker.data.whatsappNumber
 import java.time.LocalDateTime
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -172,13 +168,7 @@ fun StudentDetailScreen(
     }
 
     fun sendWhatsApp() {
-        val text = statement().second.joinToString("\n")
-        val link = "https://wa.me/${whatsappNumber(activeStudent.phone)}?text=${Uri.encode(text)}"
-        try {
-            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)))
-        } catch (_: Exception) {
-            Toast.makeText(context, R.string.whatsapp_missing, Toast.LENGTH_LONG).show()
-        }
+        openWhatsApp(context, activeStudent.phone, statement().second.joinToString("\n"))
     }
 
     Scaffold(

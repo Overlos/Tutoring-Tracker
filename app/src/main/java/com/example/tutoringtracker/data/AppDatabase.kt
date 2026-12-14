@@ -8,7 +8,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
-    entities = [Tariff::class, Family::class, Student::class, WeeklySlot::class, Lesson::class, AdvancePayment::class, Holiday::class, StudentDebit::class, PaymentLog::class, StudentPackage::class, DeletedSlotLesson::class],
+    entities = [Tariff::class, Family::class, Student::class, WeeklySlot::class, Lesson::class, AdvancePayment::class, Holiday::class, StudentDebit::class, PaymentLog::class, StudentPackage::class, DeletedSlotLesson::class, TeacherHoliday::class, AppSetting::class],
     version = AppDatabase.VERSION,
     exportSchema = false
 )
@@ -16,7 +16,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dao(): AppDao
 
     companion object {
-        const val VERSION = 15
+        const val VERSION = 16
         /** Oldest schema a migration path exists for (also used to validate imported backups). */
         const val MIN_SUPPORTED_VERSION = 8
         const val FILE_NAME = "tutoring_tracker.db"
@@ -39,7 +39,7 @@ abstract class AppDatabase : RoomDatabase() {
                         }
                     }
                 })
-                .addMigrations(migration8to9(context), migration9to10(), migration10to11(), migration11to12(), migration12to13(), migration13to14(), migration14to15())
+                .addMigrations(migration8to9(context), migration9to10(), migration10to11(), migration11to12(), migration12to13(), migration13to14(), migration14to15(), migration15to16())
                 // Only truly ancient development schemas may be wiped. A newer or unknown version now fails
                 // loudly instead of silently erasing the user's data.
                 .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5, 6, 7)
@@ -146,6 +146,19 @@ abstract class AppDatabase : RoomDatabase() {
                 db.execSQL("UPDATE StudentDebit SET amount = ROUND(amount, 2)")
                 db.execSQL("UPDATE AdvancePayment SET amount = ROUND(amount, 2)")
                 db.execSQL("UPDATE PaymentLog SET amount = ROUND(amount, 2)")
+            }
+        }
+
+        /** v16: the tutor's own time off, and settings kept with the data. */
+        private fun migration15to16() = object : Migration(15, 16) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS TeacherHoliday (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, " +
+                        "startEpochDay INTEGER NOT NULL, endEpochDay INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS AppSetting (name TEXT NOT NULL, value TEXT NOT NULL, PRIMARY KEY(name))"
+                )
             }
         }
 

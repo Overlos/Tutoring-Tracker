@@ -78,7 +78,8 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
     // The payer ("s_<id>" or "f_<id>") whose lessons are about to be marked paid all at once.
     var markAllTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
-    val resources = LocalContext.current.resources
+    val context = LocalContext.current
+    val resources = context.resources
     val studentsMap = students.associateBy { it.id }
     val familiesMap = families.associateBy { it.id }
     val studentNames = students.associate { it.id to it.name }
@@ -160,6 +161,39 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
                         Text(stringResource(R.string.reports_title))
                     }
                 }
+            }
+        }
+
+        // One line per payer with something to pay, biggest first, ready to be reminded.
+        val owing = balances.filter { it.net > 0.0 }.sortedByDescending { it.net }
+        if (owing.isNotEmpty()) {
+            item(key = "owes-title") {
+                Text(
+                    text = stringResource(R.string.who_owes_title),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.padding(top = 8.dp)
+                )
+            }
+            items(owing, key = { "owes_${it.key}" }) { balance ->
+                val everyone = students.filter {
+                    if (balance.isFamily) it.familyId == balance.id else it.id == balance.id
+                }
+                // In a family, leave out archived siblings unless all of them are.
+                val members = everyone.filterNot { it.archived }.ifEmpty { everyone }
+                val phone = members.firstOrNull { it.phone.isNotBlank() }?.phone.orEmpty()
+                val names = members.joinToString(", ") { it.name }
+                CardRow(
+                    title = if (balance.isFamily) stringResource(R.string.family_label, balance.name) else balance.name,
+                    subtitle = phone.ifBlank { stringResource(R.string.reminder_no_phone) },
+                    amount = formatCurrency(balance.net),
+                    onAction = {
+                        openWhatsApp(
+                            context, phone,
+                            resources.getString(R.string.reminder_text, formatCurrency(balance.net), names)
+                        )
+                    },
+                    actionLabel = stringResource(R.string.remind)
+                )
             }
         }
 

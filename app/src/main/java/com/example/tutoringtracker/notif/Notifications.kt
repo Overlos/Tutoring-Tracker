@@ -157,6 +157,7 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 Repository(context.applicationContext).generateLessons()
+                MorningSummary.schedule(context.applicationContext)
             } finally {
                 pending.finish()
             }

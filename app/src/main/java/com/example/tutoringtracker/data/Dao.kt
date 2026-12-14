@@ -189,6 +189,40 @@ interface AppDao {
     @Query("DELETE FROM StudentPackage")
     suspend fun deleteAllPackages()
 
+    // ----- Own time off and settings -----
+    @Query("SELECT * FROM TeacherHoliday ORDER BY startEpochDay")
+    fun allTeacherHolidays(): Flow<List<TeacherHoliday>>
+
+    @Query("SELECT * FROM TeacherHoliday ORDER BY startEpochDay")
+    suspend fun teacherHolidaysNow(): List<TeacherHoliday>
+
+    @Upsert
+    suspend fun upsertTeacherHoliday(holiday: TeacherHoliday): Long
+
+    @Delete
+    suspend fun deleteTeacherHoliday(holiday: TeacherHoliday)
+
+    @Query("DELETE FROM TeacherHoliday")
+    suspend fun deleteAllTeacherHolidays()
+
+    @Insert
+    suspend fun insertTeacherHolidays(rows: List<TeacherHoliday>)
+
+    @Query("SELECT value FROM AppSetting WHERE name = :name")
+    fun settingFlow(name: String): Flow<String?>
+
+    @Query("SELECT * FROM AppSetting")
+    suspend fun settingsNow(): List<AppSetting>
+
+    @Upsert
+    suspend fun putSetting(setting: AppSetting)
+
+    @Query("DELETE FROM AppSetting")
+    suspend fun deleteAllSettings()
+
+    @Insert
+    suspend fun insertSettings(rows: List<AppSetting>)
+
     // ----- Holidays -----
     @Query("SELECT * FROM Holiday ORDER BY startEpochDay")
     fun allHolidays(): Flow<List<Holiday>>

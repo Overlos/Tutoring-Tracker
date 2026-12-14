@@ -26,6 +26,8 @@ class Repository(private val context: Context) {
     val unpaid = dao.unpaid()
     val advancePayments = dao.allAdvancePayments()
     val holidays = dao.allHolidays()
+    val teacherHolidays = dao.allTeacherHolidays()
+    val skipPublicHolidays: Flow<Boolean> = dao.settingFlow(SKIP_PUBLIC_HOLIDAYS).map { it == "1" }
     val studentDebits = dao.allDebits()
     val payments = dao.allPayments()
     /** Every package (including unpaid ones dated in the future), the ones with credit left first. */
@@ -42,6 +44,8 @@ class Repository(private val context: Context) {
          * The mutex is NOT reentrant: only public functions take it, private *Internal helpers never do.
          */
         private val writeLock = Mutex()
+
+        private const val SKIP_PUBLIC_HOLIDAYS = "skipPublicHolidays"
 
         suspend fun <T> withWriteLock(block: suspend () -> T): T = writeLock.withLock { block() }
 
@@ -542,6 +546,59 @@ class Repository(private val context: Context) {
             }
     }
 
+    // ---------------- Own time off and public holidays ----------------
+
+    suspend fun addTeacherHoliday(holiday: TeacherHoliday) {
+        exclusive {
+            dao.upsertTeacherHoliday(holiday)
+            removeScheduledOnClosedDays()
+            generateLessonsInternal()
+            reconcilePackages()
+        }
+    }
+
+    suspend fun deleteTeacherHoliday(holiday: TeacherHoliday) {
+        exclusive {
+            dao.deleteTeacherHoliday(holiday)
+            generateLessonsInternal()
+            reconcilePackages()
+        }
+    }
+
+    suspend fun setSkipPublicHolidays(skip: Boolean) {
+        exclusive {
+            dao.putSetting(AppSetting(SKIP_PUBLIC_HOLIDAYS, if (skip) "1" else "0"))
+            removeScheduledOnClosedDays()
+            generateLessonsInternal()
+            reconcilePackages()
+        }
+    }
+
+    /** Which days have no weekly lessons for anyone. */
+    private suspend fun closedDays(): (Long) -> Boolean {
+        val own = dao.teacherHolidaysNow()
+        val skipPublic = dao.settingsNow().any { it.name == SKIP_PUBLIC_HOLIDAYS && it.value == "1" }
+        return { day ->
+            own.any { day in it.startEpochDay..it.endEpochDay } || (skipPublic && isItalianPublicHoliday(day))
+        }
+    }
+
+    /**
+     * Weekly lessons from today on that fall on a closed day disappear (they come back if the day opens
+     * again). Past ones still waiting to be confirmed stay, as do lessons booked or moved by hand and
+     * anything already paid.
+     */
+    private suspend fun removeScheduledOnClosedDays() {
+        val closed = closedDays()
+        val today = today()
+        dao.allScheduled()
+            .filter { it.slotId != null && it.epochDay >= today && !it.paid && it.amountPaid <= 0.0 && it.creditApplied <= 0.0 && closed(it.epochDay) }
+            .forEach {
+                NotificationHelper.cancel(context, it.id)
+                dao.deleteLesson(it.id)
+            }
+    }
+
     private fun nextOccurrence(slots: List<SlotDraft>, from: Long): Long {
         if (slots.isEmpty()) return from
         val dayOfWeek = LocalDate.ofEpochDay(from).dayOfWeek.value
@@ -734,6 +791,7 @@ class Repository(private val context: Context) {
         val students = dao.studentsNow().associateBy { it.id }
         val familiesMap = dao.familiesNow().associateBy { it.id }
         val holidaysMap = students.keys.associateWith { dao.holidaysOf(it) }
+        val closed = closedDays()
         // Times that are taken: existing lessons, weekly lessons deleted by hand, and the ones planned below.
         val taken = dao.allLessonsNow().mapTo(HashSet()) { Triple(it.studentId, it.epochDay, it.startMinutes) }
         dao.deletedSlotsNow().forEach { taken.add(Triple(it.studentId, it.epochDay, it.startMinutes)) }
@@ -752,7 +810,7 @@ class Repository(private val context: Context) {
 
             val firstDay = startDay + Math.floorMod(slot.dayOfWeek - LocalDate.ofEpochDay(startDay).dayOfWeek.value, 7)
             for (d in firstDay..endDay step 7L) {
-                if (studentHolidays.any { h -> d in h.startEpochDay..h.endEpochDay }) continue
+                if (studentHolidays.any { h -> d in h.startEpochDay..h.endEpochDay } || closed(d)) continue
 
                 val end = LocalDate.ofEpochDay(d).atStartOfDay()
                     .plusMinutes((slot.startMinutes + slot.durationMinutes).toLong())
@@ -1363,6 +1421,15 @@ class Repository(private val context: Context) {
         }
     }
 
+    /** The day's lessons that are going to happen, earliest first, with the student's name. */
+    suspend fun lessonsOfDay(day: Long): List<Pair<Lesson, String>> {
+        val students = dao.studentsNow().associateBy { it.id }
+        return dao.allLessonsNow()
+            .filter { it.epochDay == day && it.status != LessonStatus.SKIPPED }
+            .sortedBy { it.startMinutes }
+            .map { it to (students[it.studentId]?.name ?: "") }
+    }
+
     suspend fun widgetLessons(): List<Pair<Lesson, String>> {
         val today = today()
         val lessons = dao.allLessonsNow().filter { it.epochDay in today..(today + 1) && it.status != LessonStatus.SKIPPED }
@@ -1387,6 +1454,8 @@ class Repository(private val context: Context) {
             dao.deleteAllPayments()
             dao.deleteAllPackages()
             dao.deleteAllDeletedSlots()
+            dao.deleteAllTeacherHolidays()
+            dao.deleteAllSettings()
             DefaultTariffs.build(context).forEach { dao.upsertTariff(it) }
         }
     }

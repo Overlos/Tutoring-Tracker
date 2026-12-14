@@ -38,6 +38,17 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.tutoringtracker.R
 import com.example.tutoringtracker.data.LessonStatus
 import com.example.tutoringtracker.data.formatCurrency
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import java.time.LocalDate
 import java.time.YearMonth
 import java.time.format.TextStyle
@@ -70,6 +81,20 @@ fun ReportsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
         .mapValues { e -> e.value.sumOf { it.amount } }
         .toList().sortedByDescending { it.second }
 
+    val context = LocalContext.current
+    val thisYear = LocalDate.now().year
+    // Years that have payments, newest first; the current one is always offered.
+    val years = (payments.map { LocalDate.ofEpochDay(it.epochDay).year } + thisYear).distinct().sortedDescending()
+    var exportYear by rememberSaveable { mutableStateOf(thisYear) }
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        uri?.let {
+            viewModel.exportIncome(it, exportYear) { success ->
+                val message = if (success) R.string.income_export_ok else R.string.income_export_failed
+                Toast.makeText(context, message, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -92,6 +117,29 @@ fun ReportsScreen(viewModel: MainViewModel, onBack: () -> Unit) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(stringResource(R.string.income_last_12), style = MaterialTheme.typography.titleMedium)
                         BarChart(chartData)
+                    }
+                }
+            }
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stringResource(R.string.income_export_title), style = MaterialTheme.typography.titleMedium)
+                        Text(stringResource(R.string.income_export_desc), style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            years.forEach { year ->
+                                FilterChip(
+                                    selected = year == exportYear,
+                                    onClick = { exportYear = year },
+                                    label = { Text(year.toString()) }
+                                )
+                            }
+                        }
+                        OutlinedButton(onClick = { csvLauncher.launch("entrate_$exportYear.csv") }) {
+                            Text(stringResource(R.string.income_export_button, exportYear.toString()))
+                        }
                     }
                 }
             }

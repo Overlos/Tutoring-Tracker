@@ -1043,7 +1043,7 @@ private fun AppDatePickerDialog(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun HolidayRangePickerDialog(
+internal fun HolidayRangePickerDialog(
     onDismiss: () -> Unit,
     onConfirm: (Long, Long) -> Unit
 ) {

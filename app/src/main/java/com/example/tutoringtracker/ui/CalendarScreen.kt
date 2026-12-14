@@ -76,6 +76,7 @@ import com.example.tutoringtracker.data.defaultTariffFor
 import com.example.tutoringtracker.data.creditsLeft
 import com.example.tutoringtracker.data.endDateTime
 import com.example.tutoringtracker.data.formatCredits
+import com.example.tutoringtracker.data.isItalianPublicHoliday
 import com.example.tutoringtracker.data.formatCurrency
 import com.example.tutoringtracker.data.formatDateLabel
 import com.example.tutoringtracker.data.formatTime
@@ -99,6 +100,8 @@ fun CalendarScreen(viewModel: MainViewModel) {
     val families by viewModel.families.collectAsState()
     val allLessons by viewModel.allLessons.collectAsState()
     val studentPackages by viewModel.studentPackages.collectAsState()
+    val teacherHolidays by viewModel.teacherHolidays.collectAsState()
+    val skipPublicHolidays by viewModel.skipPublicHolidays.collectAsState()
 
     var viewMode by remember { mutableStateOf(CalendarViewMode.MONTH) }
     var showAddLessonDialog by remember { mutableStateOf(false) }
@@ -205,6 +208,21 @@ fun CalendarScreen(viewModel: MainViewModel) {
                     Spacer(modifier = Modifier.size(4.dp))
                     Text(stringResource(R.string.add_lesson))
                 }
+            }
+
+            // Why the usual lessons are missing on this day.
+            val chosenDay = selectedDate.toEpochDay()
+            val closedReason = when {
+                teacherHolidays.any { chosenDay in it.startEpochDay..it.endEpochDay } -> R.string.closed_time_off
+                skipPublicHolidays && isItalianPublicHoliday(chosenDay) -> R.string.closed_public_holiday
+                else -> null
+            }
+            if (closedReason != null) {
+                Text(
+                    text = stringResource(closedReason),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
+                )
             }
 
             val selectedDayLessons = lessonsByDay[selectedDate.toEpochDay()].orEmpty()

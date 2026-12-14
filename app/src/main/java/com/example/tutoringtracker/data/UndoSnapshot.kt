@@ -14,12 +14,15 @@ class Snapshot(
     val debits: List<StudentDebit>,
     val holidays: List<Holiday>,
     val payments: List<PaymentLog>,
-    val deletedSlots: List<DeletedSlotLesson>
+    val deletedSlots: List<DeletedSlotLesson>,
+    val teacherHolidays: List<TeacherHoliday>,
+    val settings: List<AppSetting>
 )
 
 suspend fun AppDao.snapshot() = Snapshot(
     tariffsNow(), familiesNow(), studentsNow(), slotsNow(), allLessonsNow(), packagesNow(),
-    allAdvancePayments().first(), allDebits().first(), allHolidays().first(), allPayments().first(), deletedSlotsNow()
+    allAdvancePayments().first(), allDebits().first(), allHolidays().first(), allPayments().first(), deletedSlotsNow(),
+    teacherHolidaysNow(), settingsNow()
 )
 
 /** Puts every table back. Children are removed before their parents and inserted after them. */
@@ -32,6 +35,8 @@ suspend fun AppDao.restore(s: Snapshot) {
     deleteAllHolidays()
     deleteAllPayments()
     deleteAllDeletedSlots()
+    deleteAllTeacherHolidays()
+    deleteAllSettings()
     deleteAllStudents()
     deleteAllFamilies()
     deleteAllTariffs()
@@ -46,4 +51,6 @@ suspend fun AppDao.restore(s: Snapshot) {
     insertHolidays(s.holidays)
     insertPayments(s.payments)
     insertDeletedSlots(s.deletedSlots)
+    insertTeacherHolidays(s.teacherHolidays)
+    insertSettings(s.settings)
 }

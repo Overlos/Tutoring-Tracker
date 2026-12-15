@@ -298,6 +298,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun markAllDebitsPaid(studentId: Long) = undoable(R.string.undo_marked_paid) { it.markAllDebitsPaid(studentId) }
 
     fun savePackage(pkg: StudentPackage) = viewModelScope.launch { repository.savePackage(pkg) }
+    fun sellPackage(pkg: StudentPackage) = undoable(R.string.pk_sold) { it.sellPackage(pkg) }
     fun markPackagePaid(pkg: StudentPackage) = undoable(R.string.undo_marked_paid) { it.markPackagePaid(pkg) }
     fun deletePackage(pkg: StudentPackage) = undoable(R.string.undo_deleted) { it.deletePackage(pkg) }
     fun setPackageInvalid(pkg: StudentPackage, invalid: Boolean) =
@@ -345,6 +346,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         // Undo is offered when this save is what marks the lesson as paid, not when it only edits a paid one.
         val newlyPaid = paid && openLesson.value?.takeIf { it.id == id }?.paid != true
         if (newlyPaid) undoable(R.string.undo_marked_paid, save) else viewModelScope.launch { save(repository) }
+    }
+
+    /** Closes a held lesson and takes it off the chosen package. */
+    fun closeLessonFromPackage(
+        id: Long,
+        rate: Double,
+        type: RateType,
+        tariffId: Long?,
+        credits: Double,
+        notes: String,
+        packageId: Long
+    ) = viewModelScope.launch {
+        val repo = repository
+        repo.closeLesson(id, LessonStatus.DONE, rate, type, tariffId, false, false, null, credits, notes)
+        repo.assignLessonToPackage(id, packageId, credits)
     }
 
     fun assignLessonToPackage(lessonId: Long, packageId: Long?, credits: Double? = null) =

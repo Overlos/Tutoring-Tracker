@@ -394,6 +394,18 @@ class Repository(private val context: Context) {
         }
     }
 
+    /**
+     * A sale made now. The package may start in the past, to cover lessons already held, but money paid
+     * for it belongs to today's income.
+     */
+    suspend fun sellPackage(pkg: StudentPackage) {
+        exclusive {
+            if (dao.student(pkg.studentId) == null) return@exclusive
+            insertPackage(pkg.copy(id = 0), paidOn = today())
+            reconcilePackages()
+        }
+    }
+
     private suspend fun markPackagePaidInternal(packageId: Long) {
         val current = dao.packagesNow().firstOrNull { it.id == packageId } ?: return
         if (current.paid) return

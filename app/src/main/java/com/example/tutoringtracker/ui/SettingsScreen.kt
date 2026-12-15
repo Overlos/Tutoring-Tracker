@@ -5,8 +5,10 @@ import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,8 +18,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -30,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -54,6 +57,7 @@ fun SettingsScreen(viewModel: MainViewModel) {
     val timeOff by viewModel.teacherHolidays.collectAsState()
     val skipPublic by viewModel.skipPublicHolidays.collectAsState()
     var showTimeOffPicker by remember { mutableStateOf(false) }
+    var showTimeOffList by remember { mutableStateOf(false) }
 
     fun setMorning(enabled: Boolean, minutes: Int) {
         morningEnabled = enabled
@@ -115,120 +119,94 @@ fun SettingsScreen(viewModel: MainViewModel) {
         }
     }
 
+    val timeOffSummary = if (timeOff.isEmpty()) stringResource(R.string.time_off_none) else {
+        val first = timeOff.first()
+        val range = "${formatDateLabel(first.startEpochDay)} → ${formatDateLabel(first.endEpochDay)}"
+        if (timeOff.size > 1) "$range  ${stringResource(R.string.time_off_more, timeOff.size - 1)}" else range
+    }
+    val autoBackupSummary = when {
+        backupFolder == null -> stringResource(R.string.auto_backup_off)
+        lastBackupDay == 0L -> stringResource(R.string.auto_backup_never)
+        else -> stringResource(R.string.auto_backup_on, formatDateLabel(lastBackupDay))
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp)
     ) {
         item {
             Text(text = stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineMedium)
         }
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = stringResource(R.string.backup_title), style = MaterialTheme.typography.titleMedium)
-                    Text(text = stringResource(R.string.backup_desc), style = MaterialTheme.typography.bodyMedium)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
-                        OutlinedButton(onClick = { exportLauncher.launch(BACKUP_FILE_NAME) }) {
-                            Text(stringResource(R.string.export_backup))
-                        }
-                        OutlinedButton(onClick = { importLauncher.launch(arrayOf("*/*")) }) {
-                            Text(stringResource(R.string.import_backup))
-                        }
-                    }
+            SettingsGroup(stringResource(R.string.settings_group_lessons)) {
+                SettingRow(
+                    title = stringResource(R.string.time_off_title),
+                    summary = timeOffSummary,
+                    onClick = { showTimeOffList = true }
+                )
+                HorizontalDivider()
+                SettingRow(
+                    title = stringResource(R.string.skip_public_holidays),
+                    onClick = { viewModel.setSkipPublicHolidays(!skipPublic) }
+                ) {
+                    Switch(checked = skipPublic, onCheckedChange = { viewModel.setSkipPublicHolidays(it) })
                 }
-            }
-        }
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = stringResource(R.string.time_off_title), style = MaterialTheme.typography.titleMedium)
-                    Text(text = stringResource(R.string.time_off_desc), style = MaterialTheme.typography.bodyMedium)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(text = stringResource(R.string.skip_public_holidays), modifier = Modifier.weight(1f))
-                        Switch(checked = skipPublic, onCheckedChange = { viewModel.setSkipPublicHolidays(it) })
-                    }
-                    if (timeOff.isEmpty()) {
-                        Text(text = stringResource(R.string.time_off_none), style = MaterialTheme.typography.bodySmall)
-                    }
-                    timeOff.forEach { holiday ->
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = "${formatDateLabel(holiday.startEpochDay)} → ${formatDateLabel(holiday.endEpochDay)}",
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(onClick = { viewModel.deleteTeacherHoliday(holiday) }) {
-                                Text(stringResource(R.string.delete))
-                            }
-                        }
-                    }
-                    OutlinedButton(onClick = { showTimeOffPicker = true }) { Text(stringResource(R.string.time_off_add)) }
-                }
-            }
-        }
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(text = stringResource(R.string.morning_title), style = MaterialTheme.typography.titleMedium)
-                            Text(text = stringResource(R.string.morning_desc), style = MaterialTheme.typography.bodyMedium)
-                        }
-                        Switch(checked = morningEnabled, onCheckedChange = { setMorning(it, morningMinutes) })
-                    }
-                    if (morningEnabled) {
-                        OutlinedButton(onClick = {
+                HorizontalDivider()
+                SettingRow(
+                    title = stringResource(R.string.morning_title),
+                    summary = if (morningEnabled) stringResource(R.string.morning_time, formatTime(morningMinutes))
+                    else stringResource(R.string.morning_desc),
+                    onClick = if (morningEnabled) {
+                        {
                             TimePickerDialog(
                                 context, { _, hour, minute -> setMorning(true, hour * 60 + minute) },
                                 morningMinutes / 60, morningMinutes % 60, true
                             ).show()
-                        }) { Text(stringResource(R.string.morning_time, formatTime(morningMinutes))) }
-                    }
-                }
-            }
-        }
-        item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = stringResource(R.string.auto_backup_title), style = MaterialTheme.typography.titleMedium)
-                    Text(text = stringResource(R.string.auto_backup_desc), style = MaterialTheme.typography.bodyMedium)
-                    Text(
-                        text = when {
-                            backupFolder == null -> stringResource(R.string.auto_backup_off)
-                            lastBackupDay == 0L -> stringResource(R.string.auto_backup_never)
-                            else -> stringResource(R.string.auto_backup_on, formatDateLabel(lastBackupDay))
-                        },
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { folderLauncher.launch(null) }) {
-                            Text(stringResource(R.string.auto_backup_choose))
                         }
-                        if (backupFolder != null) {
-                            TextButton(onClick = { chooseFolder(null) }) { Text(stringResource(R.string.auto_backup_stop)) }
-                        }
-                    }
+                    } else null
+                ) {
+                    Switch(checked = morningEnabled, onCheckedChange = { setMorning(it, morningMinutes) })
                 }
             }
         }
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = stringResource(R.string.export_ics_title), style = MaterialTheme.typography.titleMedium)
-                    Text(text = stringResource(R.string.export_ics_desc), style = MaterialTheme.typography.bodyMedium)
-                    OutlinedButton(onClick = { calendarLauncher.launch("tutoring_lessons.ics") }) {
-                        Text(stringResource(R.string.export_ics))
+            SettingsGroup(stringResource(R.string.settings_group_data)) {
+                SettingRow(
+                    title = stringResource(R.string.auto_backup_title),
+                    summary = autoBackupSummary,
+                    onClick = { folderLauncher.launch(null) }
+                ) {
+                    if (backupFolder != null) {
+                        TextButton(onClick = { chooseFolder(null) }) { Text(stringResource(R.string.auto_backup_stop)) }
                     }
                 }
+                HorizontalDivider()
+                SettingRow(
+                    title = stringResource(R.string.export_backup),
+                    summary = stringResource(R.string.export_backup_sub),
+                    onClick = { exportLauncher.launch(BACKUP_FILE_NAME) }
+                )
+                HorizontalDivider()
+                SettingRow(
+                    title = stringResource(R.string.import_backup),
+                    summary = stringResource(R.string.import_backup_sub),
+                    onClick = { importLauncher.launch(arrayOf("*/*")) }
+                )
+                HorizontalDivider()
+                SettingRow(
+                    title = stringResource(R.string.export_ics),
+                    summary = stringResource(R.string.export_ics_desc),
+                    onClick = { calendarLauncher.launch("tutoring_lessons.ics") }
+                )
             }
         }
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(text = stringResource(R.string.app_lock_title), style = MaterialTheme.typography.titleMedium)
-                        Text(text = stringResource(R.string.app_lock_desc), style = MaterialTheme.typography.bodyMedium)
-                    }
+            SettingsGroup(stringResource(R.string.settings_group_privacy)) {
+                SettingRow(
+                    title = stringResource(R.string.app_lock_title),
+                    summary = stringResource(R.string.app_lock_desc)
+                ) {
                     Switch(
                         checked = lockEnabled,
                         onCheckedChange = { enabled ->
@@ -245,18 +223,46 @@ fun SettingsScreen(viewModel: MainViewModel) {
         }
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(text = stringResource(R.string.clear_data_title), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.error)
-                    Text(text = stringResource(R.string.clear_data_warning), style = MaterialTheme.typography.bodySmall)
-                    OutlinedButton(
-                        onClick = { showClearDataDialog = true },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                    ) {
-                        Text(stringResource(R.string.clear_all_data_action))
-                    }
-                }
+                SettingRow(
+                    title = stringResource(R.string.clear_data_title),
+                    summary = stringResource(R.string.clear_data_short),
+                    titleColor = MaterialTheme.colorScheme.error,
+                    onClick = { showClearDataDialog = true }
+                )
             }
         }
+    }
+
+    if (showTimeOffList) {
+        AlertDialog(
+            onDismissRequest = { showTimeOffList = false },
+            title = { Text(stringResource(R.string.time_off_title)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(text = stringResource(R.string.time_off_desc), style = MaterialTheme.typography.bodySmall)
+                    if (timeOff.isEmpty()) {
+                        Text(text = stringResource(R.string.time_off_none), style = MaterialTheme.typography.bodyMedium)
+                    }
+                    timeOff.forEach { holiday ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "${formatDateLabel(holiday.startEpochDay)} → ${formatDateLabel(holiday.endEpochDay)}",
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(onClick = { viewModel.deleteTeacherHoliday(holiday) }) {
+                                Text(stringResource(R.string.delete))
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showTimeOffPicker = true }) { Text(stringResource(R.string.time_off_add)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimeOffList = false }) { Text(stringResource(R.string.close)) }
+            }
+        )
     }
 
     if (showTimeOffPicker) {
@@ -277,6 +283,50 @@ fun SettingsScreen(viewModel: MainViewModel) {
                 showClearDataDialog = false
             }
         )
+    }
+}
+
+@Composable
+private fun SettingsGroup(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Card(modifier = Modifier.fillMaxWidth()) { Column(content = content) }
+    }
+}
+
+/** One short line of a settings group: a title, an optional grey line below it and an optional control on the right. */
+@Composable
+private fun SettingRow(
+    title: String,
+    summary: String? = null,
+    titleColor: Color = Color.Unspecified,
+    onClick: (() -> Unit)? = null,
+    trailing: (@Composable () -> Unit)? = null
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(text = title, style = MaterialTheme.typography.bodyLarge, color = titleColor)
+            if (summary != null) {
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+        trailing?.invoke()
     }
 }
 

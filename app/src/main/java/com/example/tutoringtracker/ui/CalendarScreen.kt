@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -41,6 +42,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -110,6 +112,7 @@ fun CalendarScreen(viewModel: MainViewModel) {
     val lessonsByDay = remember(lessons) { lessons.groupBy { it.epochDay } }
     val today = LocalDate.now()
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)) {
         // View mode selector (Month / Week / Agenda)
         Row(
@@ -203,10 +206,10 @@ fun CalendarScreen(viewModel: MainViewModel) {
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedButton(onClick = { showAddLessonDialog = true }) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text(stringResource(R.string.add_lesson))
+                if (selectedDate != today) {
+                    TextButton(onClick = { viewModel.selectDay(today) }) {
+                        Text(stringResource(R.string.today))
+                    }
                 }
             }
 
@@ -235,6 +238,7 @@ fun CalendarScreen(viewModel: MainViewModel) {
             }
             LazyColumn(
                 modifier = Modifier.weight(1f).padding(top = 8.dp),
+                contentPadding = PaddingValues(bottom = 80.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(selectedDayLessons, key = { it.id }) { lesson ->
@@ -260,7 +264,11 @@ fun CalendarScreen(viewModel: MainViewModel) {
             if (upcoming.isEmpty()) {
                 Text(text = stringResource(R.string.agenda_empty), color = MaterialTheme.colorScheme.outline)
             }
-            LazyColumn(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = PaddingValues(bottom = 80.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 upcoming.forEach { (day, dayLessons) ->
                     item(key = "day$day") {
                         Text(
@@ -302,21 +310,21 @@ fun CalendarScreen(viewModel: MainViewModel) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End
-            ) {
-                OutlinedButton(onClick = { showAddLessonDialog = true }) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.size(4.dp))
-                    Text(stringResource(R.string.add_lesson))
+            if (today < startOfWeek || today > startOfWeek.plusDays(6)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = { viewModel.selectDay(today) }) {
+                        Text(stringResource(R.string.today))
+                    }
                 }
             }
 
             val weekDays = (0..6).map { startOfWeek.plusDays(it.toLong()) }
             LazyColumn(
                 modifier = Modifier.weight(1f).padding(top = 4.dp),
+                contentPadding = PaddingValues(bottom = 80.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(weekDays, key = { it.toEpochDay() }) { day ->
@@ -368,6 +376,13 @@ fun CalendarScreen(viewModel: MainViewModel) {
                     }
                 }
             }
+        }
+    }
+        FloatingActionButton(
+            onClick = { showAddLessonDialog = true },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+        ) {
+            Icon(Icons.Default.Add, contentDescription = stringResource(R.string.add_lesson))
         }
     }
 
@@ -673,23 +688,27 @@ fun LessonDialogHost(viewModel: MainViewModel) {
 
     val tookPlace = activeLesson.status == LessonStatus.DONE ||
         (activeLesson.status == LessonStatus.SCHEDULED && activeLesson.endDateTime().isBefore(LocalDateTime.now()))
-    val activePackages = studentPackages.filter { pkg ->
-        tookPlace && pkg.canCover(activeLesson.epochDay) && pkg.creditsLeft > 0.0 &&
-            (pkg.studentId == activeLesson.studentId || (familyId != null && pkg.familyId == familyId))
-    }
     val studentPkgs = studentPackages.filter { pkg ->
         pkg.studentId == activeLesson.studentId || (familyId != null && pkg.familyId == familyId)
     }
 
-    LessonDialog(
+    LessonSheet(
         lesson = activeLesson,
         studentName = studentName,
         tariffs = tariffs,
-        activePackages = activePackages,
         packages = studentPkgs,
         onDismiss = { viewModel.openLessonId.value = null },
-        onSave = { status, rate, type, tariffId, paid, payEntirePackage, receivedAmount, credits, notes ->
-            viewModel.closeLesson(activeLesson.id, status, rate, type, tariffId, paid, payEntirePackage, receivedAmount, credits, notes)
+        onSave = { edit ->
+            if (edit.packageId != null) {
+                viewModel.closeLessonFromPackage(
+                    activeLesson.id, edit.rate, edit.type, edit.tariffId, edit.credits, edit.notes, edit.packageId
+                )
+            } else {
+                viewModel.closeLesson(
+                    activeLesson.id, edit.status, edit.rate, edit.type, edit.tariffId, edit.paid,
+                    edit.payEntirePackage, edit.received, edit.credits, edit.notes
+                )
+            }
             viewModel.openLessonId.value = null
         },
         onMove = { newTimeForMakeup = false },
@@ -698,12 +717,9 @@ fun LessonDialogHost(viewModel: MainViewModel) {
             viewModel.deleteLesson(activeLesson.id)
             viewModel.openLessonId.value = null
         },
-        onSaveTariff = { tariff, onSaved ->
-            viewModel.saveTariff(tariff, onSaved)
-        },
-        onAssignToPackage = { pkgId, credits ->
-            viewModel.assignLessonToPackage(activeLesson.id, pkgId, credits)
-        }
+        onSaveTariff = { tariff, onSaved -> viewModel.saveTariff(tariff, onSaved) },
+        onRemoveFromPackage = { viewModel.assignLessonToPackage(activeLesson.id, null) },
+        onMarkPackagePaid = { viewModel.markPackagePaid(it) }
     )
 
     val makeup = newTimeForMakeup
@@ -735,406 +751,7 @@ fun LessonDialogHost(viewModel: MainViewModel) {
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun LessonDialog(
-    lesson: Lesson,
-    studentName: String,
-    tariffs: List<Tariff>,
-    activePackages: List<StudentPackage> = emptyList(),
-    packages: List<StudentPackage> = emptyList(),
-    onDismiss: () -> Unit,
-    onSave: (LessonStatus, Double, RateType, Long?, Boolean, Boolean, Double?, Double, String) -> Unit,
-    onDelete: () -> Unit,
-    onSaveTariff: (Tariff, (Long) -> Unit) -> Unit = { _, _ -> },
-    onAssignToPackage: (Long?, Double) -> Unit = { _, _ -> },
-    onMove: () -> Unit = {},
-    onMakeup: () -> Unit = {}
-) {
-    var credits by remember(lesson.id, lesson.credits) { mutableStateOf(lesson.credits) }
-    var notes by remember(lesson.id) { mutableStateOf(lesson.notes) }
-    // The state is rebuilt when the lesson moves in or out of a package while the dialog is open.
-    var mode by remember(lesson.id, lesson.packageId) {
-        mutableStateOf(
-            if (lesson.status == LessonStatus.SCHEDULED && lesson.endDateTime().isBefore(LocalDateTime.now()))
-                LessonStatus.DONE else lesson.status
-        )
-    }
-    val isSkipped = mode == LessonStatus.SKIPPED
-    var tariffId by remember(lesson.id, lesson.packageId) { mutableStateOf(lesson.tariffId) }
-    var isCustom by remember(lesson.id, lesson.packageId) { mutableStateOf(lesson.tariffId == null) }
-    var customRateText by remember(lesson.id, lesson.packageId) {
-        mutableStateOf((if (lesson.rateType == RateType.PACKAGE) lesson.amountDue else lesson.rateAmount).toString())
-    }
-    var customRateType by remember(lesson.id, lesson.packageId) {
-        mutableStateOf(if (lesson.rateType == RateType.PACKAGE) RateType.PER_LESSON else lesson.rateType)
-    }
-    var isPaid by remember(lesson.id, lesson.packageId) { mutableStateOf(lesson.paid) }
-    var showDeleteConfirm by remember(lesson.id) { mutableStateOf(false) }
-    var payEntirePackage by remember(lesson.id) { mutableStateOf(false) }
-    var receivedAmountText by remember(lesson.id) { mutableStateOf("") }
-    var showNewTariffDialog by remember(lesson.id) { mutableStateOf(false) }
-    var initialTariffAmount by remember(lesson.id) { mutableStateOf(0.0) }
-    var initialTariffType by remember(lesson.id) { mutableStateOf(RateType.PER_HOUR) }
-
-    val selectedTariff = tariffs.firstOrNull { it.id == tariffId }
-    val useCustomRate = isCustom || selectedTariff == null
-    // An untouched price stays exactly as billed, even if the tariff was changed or deleted since. A deleted
-    // tariff leaves the lesson on "custom": saving it untouched must not turn a package lesson into a cash one.
-    val keepsPrice = if (useCustomRate) {
-        // No tariff, or one that no longer exists (deleting a tariff leaves its id on the lessons).
-        tariffs.none { it.id == lesson.tariffId } &&
-            customRateText == (if (lesson.rateType == RateType.PACKAGE) lesson.amountDue else lesson.rateAmount).toString() &&
-            customRateType == (if (lesson.rateType == RateType.PACKAGE) RateType.PER_LESSON else lesson.rateType)
-    } else {
-        tariffId == lesson.tariffId
-    }
-    val customAmount = customRateText.replace(',', '.').toDoubleOrNull()
-    val rateAmount = when {
-        keepsPrice -> lesson.rateAmount
-        useCustomRate -> customAmount ?: 0.0
-        else -> selectedTariff!!.amount
-    }
-    val rateType = when {
-        keepsPrice -> lesson.rateType
-        useCustomRate -> customRateType
-        else -> selectedTariff!!.type
-    }
-    val validAmount = isSkipped || keepsPrice || !useCustomRate || (customAmount != null && customAmount >= 0)
-    // Same formula as the repository (it uses the tariff's own lesson count for packages), so the shown total is what gets saved.
-    val totalAmount = when {
-        isSkipped -> 0.0
-        keepsPrice && lesson.status != LessonStatus.SKIPPED -> lesson.amountDue
-        else -> computeAmount(rateAmount, rateType, lesson.durationMinutes, selectedTariff?.packageLessons ?: 4)
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(text = studentName, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(text = "${formatDateLabel(lesson.epochDay)} · ${formatTime(lesson.startMinutes)}–${formatTime(lesson.startMinutes + lesson.durationMinutes)}")
-
-                // Wraps: the three labels do not fit on one line of a narrow phone, above all in Italian.
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = mode == LessonStatus.DONE, onClick = { mode = LessonStatus.DONE }, label = { Text(stringResource(R.string.lesson_held)) })
-                    FilterChip(selected = mode == LessonStatus.SCHEDULED, onClick = { mode = LessonStatus.SCHEDULED }, label = { Text(stringResource(R.string.mark_scheduled)) })
-                    FilterChip(selected = isSkipped, onClick = { mode = LessonStatus.SKIPPED }, label = { Text(stringResource(R.string.skipped)) })
-                }
-
-                // A held lesson has already happened, so it cannot be moved.
-                if (lesson.status != LessonStatus.DONE) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onMove) { Text(stringResource(R.string.reschedule_lesson)) }
-                        if (lesson.status == LessonStatus.SKIPPED) {
-                            TextButton(onClick = onMakeup) { Text(stringResource(R.string.makeup_lesson)) }
-                        }
-                    }
-                }
-
-                if (!isSkipped) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(text = stringResource(R.string.tariff), style = MaterialTheme.typography.labelLarge)
-                        TextButton(onClick = {
-                            initialTariffAmount = rateAmount
-                            initialTariffType = rateType
-                            showNewTariffDialog = true
-                        }) {
-                            Text(stringResource(R.string.add_new_tariff))
-                        }
-                    }
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        tariffs.forEach { tariff ->
-                            FilterChip(
-                                selected = !useCustomRate && tariffId == tariff.id,
-                                onClick = { isCustom = false; tariffId = tariff.id },
-                                label = { Text(tariff.getLabel()) }
-                            )
-                        }
-                        FilterChip(selected = useCustomRate, onClick = { isCustom = true }, label = { Text(stringResource(R.string.custom)) })
-                    }
-
-                    if (useCustomRate) {
-                        OutlinedTextField(
-                            value = customRateText,
-                            onValueChange = { customRateText = it },
-                            label = { Text(stringResource(R.string.amount_eur)) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            singleLine = true
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                FilterChip(
-                                    selected = customRateType == RateType.PER_HOUR,
-                                    onClick = { customRateType = RateType.PER_HOUR },
-                                    label = { Text(stringResource(R.string.per_hour)) }
-                                )
-                                FilterChip(
-                                    selected = customRateType == RateType.PER_LESSON,
-                                    onClick = { customRateType = RateType.PER_LESSON },
-                                    label = { Text(stringResource(R.string.per_lesson)) }
-                                )
-                            }
-                            TextButton(onClick = {
-                                initialTariffAmount = rateAmount
-                                initialTariffType = customRateType
-                                showNewTariffDialog = true
-                            }) {
-                                Text(stringResource(R.string.save_as_tariff))
-                            }
-                        }
-                    }
-
-                    val isPackageTariff = rateType == RateType.PACKAGE || selectedTariff?.type == RateType.PACKAGE
-                    val coveringPackage = packages.firstOrNull { it.id == lesson.packageId }
-                    var showPackageSelector by remember(lesson.id) { mutableStateOf(false) }
-                    val defaultPackageName = stringResource(R.string.package_title)
-
-                    // Clear Section Header
-                    Text(
-                        text = stringResource(R.string.package_billing_status_title),
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 4.dp)
-                    )
-
-                    if (coveringPackage != null || isPackageTariff || packages.isNotEmpty() || credits != 1.0) {
-                        CreditsChooser(credits = credits, onChange = { credits = it })
-                    }
-
-                    if (coveringPackage != null) {
-                        // State 1: Covered by an existing package
-                        val tariffName = tariffs.firstOrNull { it.id == coveringPackage.tariffId }?.name ?: defaultPackageName
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = stringResource(R.string.covered_by_package_label, tariffName),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                Text(
-                                    text = stringResource(
-                                        R.string.package_lessons_progress, formatCredits(coveringPackage.usedCredits),
-                                        coveringPackage.totalLessons, formatCredits(coveringPackage.creditsLeft)
-                                    ),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                                TextButton(
-                                    onClick = { onAssignToPackage(null, credits) },
-                                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                                ) {
-                                    Text(stringResource(R.string.remove_from_package))
-                                }
-                            }
-                        }
-                    } else if (isPackageTariff) {
-                        // State 2: Purchasing a NEW package
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = stringResource(R.string.purchasing_new_package_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                                val pkgLessons = selectedTariff?.packageLessons ?: 4
-                                // Only a package bought on or before the lesson date is used automatically.
-                                val autoDeducts = packages.any {
-                                    it.canCover(lesson.epochDay) && it.epochDay <= lesson.epochDay && it.creditsLeft >= credits
-                                }
-                                Text(
-                                    text = if (autoDeducts) stringResource(R.string.package_auto_deduct_note)
-                                    else stringResource(R.string.purchasing_new_package_desc, pkgLessons),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                        }
-                    } else {
-                        // State 3: Individual Standalone Lesson
-                        Card(
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(
-                                    text = stringResource(R.string.individual_lesson_title),
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Text(
-                                    text = stringResource(R.string.individual_lesson_desc),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-
-                                val withRoom = activePackages.filter { it.creditsLeft >= credits }
-                                if (withRoom.isNotEmpty()) {
-                                    Spacer(modifier = Modifier.size(4.dp))
-                                    Text(
-                                        text = stringResource(R.string.available_packages_title),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                    withRoom.forEach { pkg ->
-                                        val tariffName = tariffs.firstOrNull { it.id == pkg.tariffId }?.name ?: defaultPackageName
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Text(
-                                                text = stringResource(
-                                                    R.string.package_status_details, tariffName, formatCredits(pkg.usedCredits),
-                                                    pkg.totalLessons, formatCredits(pkg.creditsLeft)
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                            OutlinedButton(onClick = { onAssignToPackage(pkg.id, credits) }) {
-                                                Text(stringResource(R.string.deduct_from_this_package))
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    if (showPackageSelector) {
-                        PackageSelectorDialog(
-                            packages = packages,
-                            tariffs = tariffs,
-                            onDismiss = { showPackageSelector = false },
-                            onSelect = { pkgId ->
-                                onAssignToPackage(pkgId, credits)
-                                showPackageSelector = false
-                            }
-                        )
-                    }
-
-                    // Only a held lesson can be paid.
-                    if (mode == LessonStatus.DONE) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Checkbox(checked = isPaid, onCheckedChange = { isPaid = it })
-                            Text(text = stringResource(R.string.paid))
-                        }
-                        val isPackageTariff = rateType == RateType.PACKAGE || selectedTariff?.type == RateType.PACKAGE
-                        if (isPaid && isPackageTariff && coveringPackage?.paid != true) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Checkbox(checked = payEntirePackage, onCheckedChange = { payEntirePackage = it })
-                                Text(text = stringResource(R.string.entire_package))
-                            }
-                        } else if (isPaid && !isPackageTariff) {
-                            OutlinedTextField(
-                                value = receivedAmountText,
-                                onValueChange = { receivedAmountText = it },
-                                label = { Text(stringResource(R.string.received_amount)) },
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    }
-                }
-
-                OutlinedTextField(
-                    value = notes,
-                    onValueChange = { notes = it },
-                    label = { Text(stringResource(R.string.lesson_notes)) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text(
-                    text = stringResource(if (mode == LessonStatus.DONE && isPaid) R.string.total_due_paid else R.string.total_due_line, formatCurrency(totalAmount)),
-                    style = MaterialTheme.typography.titleMedium
-                )
-                if (!lesson.paid && lesson.amountPaid > 0.0) {
-                    Text(
-                        text = stringResource(R.string.status_partial, formatCurrency(lesson.remaining())),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.error
-                    )
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(enabled = validAmount, onClick = {
-                val received = receivedAmountText.replace(',', '.').toDoubleOrNull()
-                onSave(
-                    mode,
-                    rateAmount,
-                    rateType,
-                    if (keepsPrice) lesson.tariffId else if (useCustomRate) null else tariffId,
-                    isPaid && mode == LessonStatus.DONE,
-                    payEntirePackage,
-                    received,
-                    credits,
-                    notes.trim()
-                )
-            }) { Text(text = stringResource(R.string.save)) }
-        },
-        dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(
-                    onClick = { showDeleteConfirm = true },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                ) {
-                    Text(stringResource(R.string.delete_lesson))
-                }
-                TextButton(onClick = onDismiss) { Text(text = stringResource(R.string.cancel)) }
-            }
-        }
-    )
-
-    if (showDeleteConfirm) {
-        ConfirmDialog(
-            message = stringResource(R.string.confirm_delete_lesson),
-            confirmLabel = stringResource(R.string.delete_lesson),
-            onConfirm = onDelete,
-            onDismiss = { showDeleteConfirm = false }
-        )
-    }
-
-    if (showNewTariffDialog) {
-        TariffDialog(
-            initialAmount = initialTariffAmount,
-            initialRateType = initialTariffType,
-            onDismiss = { showNewTariffDialog = false },
-            onSave = { newTariff ->
-                onSaveTariff(newTariff) { newId ->
-                    tariffId = newId
-                    isCustom = false
-                    showNewTariffDialog = false
-                }
-            }
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun TariffDialog(
+internal fun TariffDialog(
     initialAmount: Double = 0.0,
     initialRateType: RateType = RateType.PER_HOUR,
     onDismiss: () -> Unit,
@@ -1213,43 +830,6 @@ private fun TariffDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(text = stringResource(R.string.cancel)) }
-        }
-    )
-}
-
-@Composable
-private fun PackageSelectorDialog(
-    packages: List<StudentPackage>,
-    tariffs: List<Tariff>,
-    onDismiss: () -> Unit,
-    onSelect: (Long) -> Unit
-) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.select_package)) },
-        text = {
-            Column(modifier = Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                packages.forEach { pkg ->
-                    val tariffName = tariffs.firstOrNull { it.id == pkg.tariffId }?.name ?: stringResource(R.string.package_title)
-                    OutlinedButton(
-                        onClick = { onSelect(pkg.id) },
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            Text(text = "$tariffName · ${formatDateLabel(pkg.epochDay)}")
-                            Text(
-                                text = stringResource(R.string.package_status, formatCredits(pkg.usedCredits), pkg.totalLessons),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.outline
-                            )
-                        }
-                    }
-                }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
         }
     )
 }

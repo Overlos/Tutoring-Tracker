@@ -28,7 +28,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,19 +42,32 @@ import androidx.compose.ui.unit.dp
 import com.example.tutoringtracker.R
 import com.example.tutoringtracker.data.BalanceCalculator
 import com.example.tutoringtracker.data.PaymentLog
-import com.example.tutoringtracker.data.RateType
 import com.example.tutoringtracker.data.Student
 import com.example.tutoringtracker.data.StudentDebit
-import com.example.tutoringtracker.data.StudentPackage
-import com.example.tutoringtracker.data.Tariff
-import com.example.tutoringtracker.data.formatCredits
 import com.example.tutoringtracker.data.formatCurrency
 import com.example.tutoringtracker.data.formatDateLabel
 import com.example.tutoringtracker.data.remaining
 import java.time.LocalDate
-
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.tutoringtracker.data.ScopeBalance
+import com.example.tutoringtracker.data.hasRoom
+import com.example.tutoringtracker.data.formatTime
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
+fun DueScreen(
+    viewModel: MainViewModel,
+    onOpenReports: () -> Unit,
+    onOpenPackages: () -> Unit,
+    onEditStudent: (Long) -> Unit
+) {
     val unpaidLessons by viewModel.unpaid.collectAsState()
     val pendingLessons by viewModel.pending.collectAsState()
     val students by viewModel.students.collectAsState()
@@ -68,20 +80,23 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
     val tariffs by viewModel.tariffs.collectAsState()
     val monthlyIncome by viewModel.monthlyIncome.collectAsState()
     val yearlyIncome by viewModel.yearlyIncome.collectAsState()
+    val offers = packageOffers(viewModel)
 
     var showPaymentDialog by remember { mutableStateOf(false) }
     var showDebitDialog by remember { mutableStateOf(false) }
     var showPackageDialog by remember { mutableStateOf(false) }
     var showHistoryDialog by remember { mutableStateOf(false) }
-    var packageToDelete by remember { mutableStateOf<StudentPackage?>(null) }
+    var overflow by remember { mutableStateOf(false) }
+    var addMenu by remember { mutableStateOf(false) }
+    var showPending by rememberSaveable { mutableStateOf(false) }
+    var openPayer by rememberSaveable { mutableStateOf<String?>(null) }
     var paymentToDelete by remember { mutableStateOf<PaymentLog?>(null) }
-    // The payer ("s_<id>" or "f_<id>") whose lessons are about to be marked paid all at once.
-    var markAllTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // The payer ("s<id>" or "f<id>") whose lessons are about to be marked paid all at once.
+    var markAllTarget by remember { mutableStateOf<ScopeBalance?>(null) }
 
     val context = LocalContext.current
     val resources = context.resources
     val studentsMap = students.associateBy { it.id }
-    val familiesMap = families.associateBy { it.id }
     val studentNames = students.associate { it.id to it.name }
 
     // Per payer (a student, or a whole family): one student's advance never reduces another one's debt.
@@ -98,74 +113,121 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
     }
     val totalAmountDue = balances.sumOf { it.net }
     val totalAdvanceCredit = balances.sumOf { it.credit }
-
-    val groupedUnpaid = unpaidLessons.filter { it.packageId == null }.groupBy { lesson ->
-        val student = studentsMap[lesson.studentId]
-        if (student?.familyId != null) {
-            "f_${student.familyId}"
-        } else {
-            "s_${lesson.studentId}"
-        }
-    }
+    val owing = balances.filter { it.net > 0.0 }.sortedByDescending { it.net }
+    val today = LocalDate.now().toEpochDay()
+    val packagesInUse = studentPackages.count { it.hasRoom(today) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        item(key = "total") {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = stringResource(R.string.total_due_title),
-                        style = MaterialTheme.typography.labelLarge
-                    )
-                    Text(
-                        text = formatCurrency(totalAmountDue),
-                        style = MaterialTheme.typography.headlineLarge,
-                        color = if (totalAmountDue > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                    )
-                    if (totalAdvanceCredit > 0.0) {
-                        Text(
-                            text = stringResource(R.string.advance_credit_balance, formatCurrency(totalAdvanceCredit)),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
+        item(key = "title") {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = stringResource(R.string.tab_due),
+                    style = MaterialTheme.typography.headlineSmall,
+                    modifier = Modifier.weight(1f)
+                )
+                Box {
+                    IconButton(onClick = { overflow = true }) {
+                        Icon(Icons.Default.MoreVert, contentDescription = stringResource(R.string.pk_more))
+                    }
+                    DropdownMenu(expanded = overflow, onDismissRequest = { overflow = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.payment_history)) },
+                            onClick = { overflow = false; showHistoryDialog = true }
                         )
-                    }
-                    Text(
-                        text = stringResource(R.string.monthly_income, formatCurrency(monthlyIncome)),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    Text(
-                        text = stringResource(R.string.yearly_income, formatCurrency(yearlyIncome)),
-                        style = MaterialTheme.typography.bodySmall
-                    )
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 4.dp)) {
-                        OutlinedButton(onClick = { showPaymentDialog = true }) {
-                            Text(stringResource(R.string.receive_payment))
-                        }
-                        OutlinedButton(onClick = { showPackageDialog = true }) {
-                            Text(stringResource(R.string.purchase_package))
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = { showDebitDialog = true }) {
-                            Text(stringResource(R.string.add_debit))
-                        }
-                        TextButton(onClick = { showHistoryDialog = true }) {
-                            Text(stringResource(R.string.payment_history))
-                        }
-                    }
-                    TextButton(onClick = onOpenReports) {
-                        Text(stringResource(R.string.reports_title))
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.reports_title)) },
+                            onClick = { overflow = false; onOpenReports() }
+                        )
                     }
                 }
             }
         }
 
-        // One line per payer with something to pay, biggest first, ready to be reminded.
-        val owing = balances.filter { it.net > 0.0 }.sortedByDescending { it.net }
+        item(key = "total") {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(text = stringResource(R.string.total_due_title), style = MaterialTheme.typography.labelLarge)
+                Text(
+                    text = formatCurrency(totalAmountDue),
+                    style = MaterialTheme.typography.displaySmall,
+                    color = if (totalAmountDue > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = stringResource(R.string.monthly_income, formatCurrency(monthlyIncome)),
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                Text(
+                    text = stringResource(R.string.yearly_income, formatCurrency(yearlyIncome)),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (totalAdvanceCredit > 0.0) {
+                    Text(
+                        text = stringResource(R.string.advance_credit_balance, formatCurrency(totalAdvanceCredit)),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+
+        item(key = "actions") {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { showPaymentDialog = true }, modifier = Modifier.weight(1f)) {
+                    Text(stringResource(R.string.receive_payment))
+                }
+                Box {
+                    FilledTonalButton(onClick = { addMenu = true }) { Text(stringResource(R.string.add_more)) }
+                    DropdownMenu(expanded = addMenu, onDismissRequest = { addMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.pk_sell)) },
+                            onClick = { addMenu = false; showPackageDialog = true }
+                        )
+                        DropdownMenuItem(
+                            text = { Text(stringResource(R.string.add_debit)) },
+                            onClick = { addMenu = false; showDebitDialog = true }
+                        )
+                    }
+                }
+            }
+        }
+
+        item(key = "packages") {
+            Card(modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenPackages)) {
+                Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(text = stringResource(R.string.pk_title), style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = stringResource(R.string.pk_row, packagesInUse, offers.size),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (offers.isNotEmpty()) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = null)
+                }
+            }
+        }
+
+        if (pendingLessons.isNotEmpty()) {
+            item(key = "pending-title") {
+                FilledTonalButton(onClick = { showPending = !showPending }, modifier = Modifier.fillMaxWidth()) {
+                    Text(stringResource(R.string.pending_count, pendingLessons.size))
+                }
+            }
+            if (showPending) {
+                items(pendingLessons, key = { "p${it.id}" }) { lesson ->
+                    LessonRow(
+                        lesson = lesson,
+                        studentName = studentNames[lesson.studentId] ?: "?",
+                        onClick = { viewModel.openLessonId.value = lesson.id }
+                    )
+                }
+            }
+        }
+
         if (owing.isNotEmpty()) {
             item(key = "owes-title") {
                 Text(
@@ -182,162 +244,100 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
                 val members = everyone.filterNot { it.archived }.ifEmpty { everyone }
                 val phone = members.firstOrNull { it.phone.isNotBlank() }?.phone.orEmpty()
                 val names = members.joinToString(", ") { it.name }
-                CardRow(
-                    title = if (balance.isFamily) stringResource(R.string.family_label, balance.name) else balance.name,
-                    subtitle = phone.ifBlank { stringResource(R.string.reminder_no_phone) },
-                    amount = formatCurrency(balance.net),
-                    onAction = {
-                        openWhatsApp(
-                            context, phone,
-                            resources.getString(R.string.reminder_text, formatCurrency(balance.net), names)
-                        )
-                    },
-                    actionLabel = stringResource(R.string.remind)
-                )
-            }
-        }
+                val expanded = openPayer == balance.key
 
-        // Unpaid Packages: every one that is counted in the total above.
-        val unpaidPkgs = studentPackages.filter { !it.paid }
-        if (unpaidPkgs.isNotEmpty()) {
-            item(key = "unpaid-packages-title") {
-                Text(
-                    text = stringResource(R.string.unpaid_packages_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-            items(unpaidPkgs, key = { "unpaid_pkg_${it.id}" }) { pkg ->
-                val ownerName = if (pkg.familyId != null) {
-                    stringResource(R.string.family_label, familiesMap[pkg.familyId]?.name ?: "?")
-                } else {
-                    studentNames[pkg.studentId] ?: "?"
+                val parts = mutableListOf<String>()
+                if (balance.unpaidLessons.isNotEmpty()) {
+                    parts.add(resources.getQuantityString(R.plurals.lessons_count, balance.unpaidLessons.size, balance.unpaidLessons.size))
                 }
-                val tariffName = tariffs.firstOrNull { it.id == pkg.tariffId }?.name ?: stringResource(R.string.package_title)
-                CardRow(
-                    title = ownerName,
-                    subtitle = stringResource(
-                        R.string.join_dot, tariffName,
-                        stringResource(R.string.unpaid_package_status, formatCredits(pkg.usedCredits), pkg.totalLessons)
-                    ),
-                    amount = formatCurrency(pkg.remaining()),
-                    onAction = { viewModel.markPackagePaid(pkg) },
-                    actionLabel = stringResource(R.string.paid)
-                )
-            }
-        }
+                if (balance.unpaidPackages.isNotEmpty()) parts.add(stringResource(R.string.owes_packages, balance.unpaidPackages.size))
+                if (balance.debits.isNotEmpty()) parts.add(stringResource(R.string.owes_charges, balance.debits.size))
 
-        // Active Paid Packages / Credits
-        val activePkgs = studentPackages.filter { it.active && it.paid && it.invalidFromEpochDay == null }
-        if (activePkgs.isNotEmpty()) {
-            item(key = "packages-title") {
-                Text(
-                    text = stringResource(R.string.package_credits),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-            items(activePkgs, key = { "pkg_${it.id}" }) { pkg ->
-                val ownerName = if (pkg.familyId != null) {
-                    stringResource(R.string.family_label, familiesMap[pkg.familyId]?.name ?: "?")
-                } else {
-                    studentNames[pkg.studentId] ?: "?"
-                }
-                val tariffName = tariffs.firstOrNull { it.id == pkg.tariffId }?.name ?: stringResource(R.string.package_title)
-                CardRow(
-                    title = ownerName,
-                    subtitle = stringResource(
-                        R.string.join_dot, tariffName,
-                        stringResource(R.string.package_status, formatCredits(pkg.usedCredits), pkg.totalLessons)
-                    ),
-                    amount = formatCurrency(pkg.totalPaid),
-                    onAction = { packageToDelete = pkg },
-                    actionLabel = stringResource(R.string.delete)
-                )
-            }
-        }
-
-        // Student Debits (Manual / Previous Unpaid Balances)
-        val unpaidDebits = studentDebits.filter { !it.paid }
-        if (unpaidDebits.isNotEmpty()) {
-            item(key = "debits-title") {
-                Text(
-                    text = stringResource(R.string.student_debits),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-            items(unpaidDebits, key = { "deb_${it.id}" }) { debit ->
-                CardRow(
-                    title = studentNames[debit.studentId] ?: "?",
-                    subtitle = debit.note.ifBlank { stringResource(R.string.manual_debit) },
-                    amount = formatCurrency(debit.remaining()),
-                    onAction = { viewModel.markDebitPaid(debit) },
-                    actionLabel = stringResource(R.string.paid)
-                )
-            }
-        }
-
-        if (pendingLessons.isNotEmpty()) {
-            item(key = "pending-title") {
-                Text(
-                    text = stringResource(R.string.to_confirm_title),
-                    style = MaterialTheme.typography.titleMedium,
-                    modifier = Modifier.padding(top = 8.dp)
-                )
-            }
-            items(pendingLessons, key = { "p${it.id}" }) { lesson ->
-                LessonRow(
-                    lesson = lesson,
-                    studentName = studentNames[lesson.studentId] ?: "?",
-                    onClick = { viewModel.openLessonId.value = lesson.id }
-                )
-            }
-        }
-
-        groupedUnpaid.forEach { (groupKey, lessonList) ->
-            val isFamily = groupKey.startsWith("f_")
-            val id = groupKey.substring(2).toLongOrNull() ?: 0L
-            val groupName = if (isFamily) {
-                familiesMap[id]?.name ?: resources.getString(R.string.family_group)
-            } else {
-                studentNames[id] ?: "?"
-            }
-
-            item(key = "h_$groupKey") {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (isFamily) "$groupName ${resources.getString(R.string.siblings_suffix)}" else groupName,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        Text(
-                            text = stringResource(
-                                R.string.join_dot,
-                                formatCurrency(lessonList.sumOf { it.remaining() }),
-                                resources.getQuantityString(R.plurals.lessons_count, lessonList.size, lessonList.size)
-                            ),
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                    TextButton(onClick = { markAllTarget = groupKey to groupName }) {
-                        Text(text = stringResource(R.string.mark_all_paid))
+                Card(modifier = Modifier.fillMaxWidth().clickable { openPayer = if (expanded) null else balance.key }) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (balance.isFamily) stringResource(R.string.family_label, balance.name) else balance.name,
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = parts.joinToString(" · "),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Text(text = formatCurrency(balance.net), style = MaterialTheme.typography.titleLarge)
+                        }
+                        if (balance.credit > 0.0) {
+                            Text(
+                                text = stringResource(R.string.credit_subtracted, formatCurrency(balance.credit)),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (expanded) {
+                            HorizontalDivider()
+                            balance.unpaidLessons.forEach { lesson ->
+                                val who = if (balance.isFamily) " · ${studentNames[lesson.studentId].orEmpty()}" else ""
+                                OwedLine(
+                                    label = "${formatDateLabel(lesson.epochDay)} · ${formatTime(lesson.startMinutes)}$who",
+                                    amount = formatCurrency(lesson.remaining()),
+                                    actionLabel = stringResource(R.string.open),
+                                    onAction = { viewModel.openLessonId.value = lesson.id }
+                                )
+                            }
+                            balance.unpaidPackages.forEach { pkg ->
+                                val tariffName = tariffs.firstOrNull { it.id == pkg.tariffId }?.name
+                                    ?: stringResource(R.string.package_title)
+                                OwedLine(
+                                    label = tariffName,
+                                    amount = formatCurrency(pkg.remaining()),
+                                    actionLabel = stringResource(R.string.mark_paid_short),
+                                    onAction = { viewModel.markPackagePaid(pkg) }
+                                )
+                            }
+                            balance.debits.forEach { item ->
+                                val who = if (balance.isFamily) " · ${studentNames[item.studentId].orEmpty()}" else ""
+                                OwedLine(
+                                    label = item.note.ifBlank { stringResource(R.string.manual_debit) } + who,
+                                    amount = formatCurrency(item.remaining()),
+                                    actionLabel = stringResource(R.string.mark_paid_short),
+                                    onAction = { viewModel.markDebitPaid(item) }
+                                )
+                            }
+                        }
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(onClick = { openPayer = if (expanded) null else balance.key }) {
+                                Text(stringResource(if (expanded) R.string.hide_details else R.string.details))
+                            }
+                            if (expanded && balance.unpaidLessons.isNotEmpty()) {
+                                TextButton(onClick = { markAllTarget = balance }) {
+                                    Text(stringResource(R.string.mark_all_paid))
+                                }
+                            }
+                            if (phone.isNotBlank()) {
+                                FilledTonalButton(onClick = {
+                                    openWhatsApp(
+                                        context, phone,
+                                        resources.getString(R.string.reminder_text, formatCurrency(balance.net), names)
+                                    )
+                                }) { Text(stringResource(R.string.remind)) }
+                            } else {
+                                members.firstOrNull()?.let { first ->
+                                    FilledTonalButton(onClick = { onEditStudent(first.id) }) {
+                                        Text(stringResource(R.string.add_phone))
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
-            items(lessonList, key = { "u${it.id}" }) { lesson ->
-                LessonRow(
-                    lesson = lesson,
-                    studentName = studentNames[lesson.studentId] ?: "?",
-                    onClick = { viewModel.openLessonId.value = lesson.id }
-                )
-            }
-        }
-
-        if (groupedUnpaid.isEmpty() && pendingLessons.isEmpty() && unpaidDebits.isEmpty() && activePkgs.isEmpty() && unpaidPkgs.isEmpty()) {
+        } else if (pendingLessons.isEmpty()) {
             item(key = "empty") {
                 Text(
                     text = stringResource(R.string.nothing_to_collect),
@@ -371,15 +371,7 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
     }
 
     if (showPackageDialog) {
-        PackagePurchaseDialog(
-            students = students.filterNot { it.archived },
-            tariffs = tariffs,
-            onDismiss = { showPackageDialog = false },
-            onSave = { pkg ->
-                viewModel.savePackage(pkg)
-                showPackageDialog = false
-            }
-        )
+        PackageSaleDialog(viewModel, initialStudentId = null, onDismiss = { showPackageDialog = false })
     }
 
     if (showHistoryDialog) {
@@ -434,11 +426,14 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
         )
     }
 
-    packageToDelete?.let { pkg ->
+    markAllTarget?.let { balance ->
         ConfirmDialog(
-            message = stringResource(R.string.confirm_delete_package),
-            onConfirm = { viewModel.deletePackage(pkg) },
-            onDismiss = { packageToDelete = null }
+            message = stringResource(R.string.confirm_mark_all_paid, balance.name),
+            confirmLabel = stringResource(R.string.mark_all_paid),
+            onConfirm = {
+                if (balance.isFamily) viewModel.markAllFamilyPaid(balance.id) else viewModel.markAllPaid(balance.id)
+            },
+            onDismiss = { markAllTarget = null }
         )
     }
 
@@ -452,141 +447,12 @@ fun DueScreen(viewModel: MainViewModel, onOpenReports: () -> Unit) {
 }
 
 @Composable
-private fun CardRow(
-    title: String,
-    subtitle: String,
-    amount: String,
-    onAction: () -> Unit,
-    actionLabel: String
-) {
-    Card(modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleMedium)
-                Text(text = subtitle, style = MaterialTheme.typography.bodySmall)
-                Text(text = amount, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.error)
-            }
-            TextButton(onClick = onAction) {
-                Text(text = actionLabel)
-            }
-        }
+private fun OwedLine(label: String, amount: String, actionLabel: String, onAction: () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(text = label, style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f))
+        Text(text = amount, style = MaterialTheme.typography.bodyMedium)
+        TextButton(onClick = onAction) { Text(actionLabel) }
     }
-}
-
-@Composable
-private fun PackagePurchaseDialog(
-    students: List<Student>,
-    tariffs: List<Tariff>,
-    onDismiss: () -> Unit,
-    onSave: (StudentPackage) -> Unit
-) {
-    var selectedStudentId by remember { mutableStateOf(students.firstOrNull()?.id ?: 0L) }
-    val packageTariffs = tariffs.filter { it.type == RateType.PACKAGE }
-    var selectedTariffId by remember { mutableStateOf(packageTariffs.firstOrNull()?.id ?: 0L) }
-    var amountText by remember { mutableStateOf("") }
-    var totalLessonsText by remember { mutableStateOf("4") }
-    var isPaid by remember { mutableStateOf(true) }
-    var showStudentMenu by remember { mutableStateOf(false) }
-    var showTariffMenu by remember { mutableStateOf(false) }
-
-    val selectedStudent = students.firstOrNull { it.id == selectedStudentId }
-    val selectedTariff = packageTariffs.firstOrNull { it.id == selectedTariffId }
-
-    LaunchedEffect(selectedTariffId) {
-        selectedTariff?.let {
-            amountText = it.amount.toString()
-            totalLessonsText = it.packageLessons.toString()
-        }
-    }
-
-    val parsedAmount = amountText.replace(',', '.').toDoubleOrNull()
-    val parsedLessons = totalLessonsText.toIntOrNull() ?: 0
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(stringResource(R.string.purchase_package)) },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Box {
-                    OutlinedButton(onClick = { showStudentMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(stringResource(R.string.student_label, selectedStudent?.name ?: stringResource(R.string.select_student)))
-                    }
-                    DropdownMenu(expanded = showStudentMenu, onDismissRequest = { showStudentMenu = false }) {
-                        students.forEach { student ->
-                            DropdownMenuItem(
-                                text = { Text(student.name) },
-                                onClick = { selectedStudentId = student.id; showStudentMenu = false }
-                            )
-                        }
-                    }
-                }
-                Box {
-                    OutlinedButton(onClick = { showTariffMenu = true }, enabled = packageTariffs.isNotEmpty(), modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            stringResource(
-                                R.string.tariff_label,
-                                selectedTariff?.name
-                                    ?: stringResource(if (packageTariffs.isEmpty()) R.string.no_tariffs_available else R.string.select_tariff)
-                            )
-                        )
-                    }
-                    DropdownMenu(expanded = showTariffMenu, onDismissRequest = { showTariffMenu = false }) {
-                        packageTariffs.forEach { tariff ->
-                            DropdownMenuItem(
-                                text = { Text(tariff.getLabel()) },
-                                onClick = { selectedTariffId = tariff.id; showTariffMenu = false }
-                            )
-                        }
-                    }
-                }
-                OutlinedTextField(
-                    value = amountText,
-                    onValueChange = { amountText = it },
-                    label = { Text(stringResource(R.string.amount_eur)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                OutlinedTextField(
-                    value = totalLessonsText,
-                    onValueChange = { totalLessonsText = it.filter(Char::isDigit) },
-                    label = { Text(stringResource(R.string.lessons_in_package)) },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                    modifier = Modifier.fillMaxWidth()
-                )
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = isPaid, onCheckedChange = { isPaid = it })
-                    Text(stringResource(R.string.mark_paid_immediately))
-                }
-            }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = selectedStudentId != 0L && selectedTariffId != 0L && parsedAmount != null && parsedAmount > 0 && parsedLessons > 0,
-                onClick = {
-                    onSave(
-                        StudentPackage(
-                            studentId = selectedStudentId,
-                            familyId = selectedStudent?.familyId,
-                            tariffId = selectedTariffId,
-                            totalLessons = parsedLessons,
-                            totalPaid = parsedAmount ?: 0.0,
-                            epochDay = LocalDate.now().toEpochDay(),
-                            active = true,
-                            paid = isPaid
-                        )
-                    )
-                }
-            ) { Text(stringResource(R.string.save)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
-        }
-    )
 }
 
 @Composable

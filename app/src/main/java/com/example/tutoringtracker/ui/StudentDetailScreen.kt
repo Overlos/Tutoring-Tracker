@@ -63,7 +63,9 @@ import com.example.tutoringtracker.data.formatDateLabel
 import com.example.tutoringtracker.data.formatTime
 import com.example.tutoringtracker.data.remaining
 import com.example.tutoringtracker.data.startDateTime
+import java.time.LocalDate
 import java.time.LocalDateTime
+import com.example.tutoringtracker.data.queuedPackageIds
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,7 +87,6 @@ fun StudentDetailScreen(
 
     val activeStudent = allStudents.firstOrNull { it.id == studentId } ?: return
 
-    var packageToDelete by remember { mutableStateOf<StudentPackage?>(null) }
     var showShareMenu by remember { mutableStateOf(false) }
 
     val context = LocalContext.current
@@ -117,6 +118,7 @@ fun StudentDetailScreen(
 
     // A student (or a family) with a package that still has credit: its lessons are paid by the package,
     // so a list of "upcoming lessons" would only be misleading. It is shown only when no package is in use.
+    val queuedIds = queuedPackageIds(allPackages, allStudents.associateBy { it.id }, LocalDate.now().toEpochDay())
     val hasActivePackage = sortedPackages.any { it.active && it.invalidFromEpochDay == null }
 
     // Package -> the lessons it REALLY paid for. This is the allocator's decision (Lesson.packageId),
@@ -254,96 +256,7 @@ fun StudentDetailScreen(
                     Text(text = stringResource(R.string.purchased_packages_title), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 8.dp))
                 }
                 items(sortedPackages, key = { "pkg_${it.id}" }) { pkg ->
-                    val tariffName = tariffList.firstOrNull { it.id == pkg.tariffId }?.name ?: stringResource(R.string.package_title)
-                    val lessonsCountStr = res.getQuantityString(R.plurals.lessons_count, pkg.totalLessons, pkg.totalLessons)
-                    val usedLessonList = lessonsOfPackage[pkg.id].orEmpty()
-
-                    val packageStudentsStr = if (pkg.familyId != null) {
-                        allStudents.filter { it.familyId == pkg.familyId }.joinToString(", ") { it.name }
-                    } else {
-                        studentNames[pkg.studentId].orEmpty()
-                    }
-
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = stringResource(R.string.join_dot, tariffName, lessonsCountStr),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(text = formatCurrency(pkg.totalPaid), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
-                                IconButton(onClick = { packageToDelete = pkg }) {
-                                    Icon(
-                                        imageVector = Icons.Default.Delete,
-                                        contentDescription = stringResource(R.string.delete),
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
-                                }
-                            }
-                            if (pkg.familyId != null) {
-                                Text(text = stringResource(R.string.package_shared_family), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
-                            }
-                            if (packageStudentsStr.isNotBlank()) {
-                                Text(text = stringResource(R.string.package_students, packageStudentsStr), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                            }
-                            val statusStr = when {
-                                !pkg.active -> stringResource(R.string.package_exhausted)
-                                pkg.invalidFromEpochDay != null -> stringResource(R.string.package_not_valid)
-                                else -> stringResource(
-                                    R.string.package_active, formatCredits(pkg.usedCredits), pkg.totalLessons,
-                                    formatCredits(pkg.creditsLeft)
-                                )
-                            }
-                            Text(text = stringResource(R.string.status_line, statusStr), style = MaterialTheme.typography.bodyMedium)
-                            if (!pkg.paid) {
-                                Text(text = stringResource(R.string.package_unpaid), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.error)
-                            }
-
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                if (!pkg.paid) {
-                                    OutlinedButton(onClick = { viewModel.markPackagePaid(pkg) }) {
-                                        Text(stringResource(R.string.mark_paid))
-                                    }
-                                }
-                                // A used-up package has nothing left to invalidate.
-                                if (pkg.active || pkg.invalidFromEpochDay != null) {
-                                    val valid = pkg.invalidFromEpochDay == null
-                                    OutlinedButton(onClick = { viewModel.setPackageInvalid(pkg, valid) }) {
-                                        Text(stringResource(if (valid) R.string.package_invalidate else R.string.package_reactivate))
-                                    }
-                                }
-                            }
-
-                            // Only the lessons that really used this package's credit - never upcoming ones.
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                            if (usedLessonList.isEmpty()) {
-                                Text(text = stringResource(R.string.no_lessons_in_package), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.outline)
-                            } else {
-                                Text(text = stringResource(R.string.lesson_dates_in_package), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.outline)
-                                usedLessonList.forEach { lesson ->
-                                    LessonRowItem(
-                                        lesson = lesson,
-                                        studentNames = studentNames,
-                                        showStudentName = familyStudentIds.size > 1,
-                                        packages = sortedPackages,
-                                        tariffs = tariffList,
-                                        viewModel = viewModel
-                                    )
-                                }
-                            }
-                        }
-                    }
+                    PackageCard(viewModel, pkg, isQueued = pkg.id in queuedIds)
                 }
             }
 
@@ -391,14 +304,6 @@ fun StudentDetailScreen(
                 }
             }
         }
-    }
-
-    packageToDelete?.let { pkg ->
-        ConfirmDialog(
-            message = stringResource(R.string.confirm_delete_package),
-            onConfirm = { viewModel.deletePackage(pkg) },
-            onDismiss = { packageToDelete = null }
-        )
     }
 }
 

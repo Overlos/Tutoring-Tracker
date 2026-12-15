@@ -134,7 +134,15 @@ fun AppRoot(viewModel: MainViewModel) {
                 )
             }
             composable("due") {
-                DueScreen(viewModel = viewModel, onOpenReports = { navController.navigate("reports") })
+                DueScreen(
+                    viewModel = viewModel,
+                    onOpenReports = { navController.navigate("reports") },
+                    onOpenPackages = { navController.navigate("packages") },
+                    onEditStudent = { studentId -> navController.navigate("student_edit/$studentId") }
+                )
+            }
+            composable("packages") {
+                PackagesScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
             }
             composable("reports") {
                 ReportsScreen(viewModel = viewModel, onBack = { navController.popBackStack() })
